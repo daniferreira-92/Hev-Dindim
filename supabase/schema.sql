@@ -173,22 +173,22 @@ CREATE TRIGGER set_custos_fixos_updated_at
   EXECUTE FUNCTION public.handle_updated_at();
 
 -- ============================================================================
--- 6. TABELA: vendas
--- Registra vendas individuais/encomendas com cálculo automático de total e lucro.
+-- 6. TABELA: vendas e venda_itens
+-- Registra pedidos com múltiplos sabores, desconto e cálculo automático de total/lucro.
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS public.vendas (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL DEFAULT auth.uid() REFERENCES auth.users(id) ON DELETE CASCADE,
-  receita_id UUID NOT NULL REFERENCES public.receitas(id) ON DELETE RESTRICT,
   data_venda DATE NOT NULL DEFAULT CURRENT_DATE,
-  quantidade NUMERIC(10, 2) NOT NULL CHECK (quantidade > 0),
-  valor_unitario NUMERIC(12, 2) NOT NULL CHECK (valor_unitario >= 0),
-  custo_unitario NUMERIC(12, 4) NOT NULL DEFAULT 0 CHECK (custo_unitario >= 0),
+  subtotal NUMERIC(12, 2) NOT NULL DEFAULT 0 CHECK (subtotal >= 0),
+  desconto NUMERIC(12, 2) NOT NULL DEFAULT 0 CHECK (desconto >= 0),
+  custo_total NUMERIC(12, 2) NOT NULL DEFAULT 0 CHECK (custo_total >= 0),
+  total_unidades NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (total_unidades >= 0),
   valor_total NUMERIC(12, 2) GENERATED ALWAYS AS (
-    ROUND((quantidade * valor_unitario)::NUMERIC, 2)
+    GREATEST(ROUND((subtotal - desconto)::NUMERIC, 2), 0.00)
   ) STORED,
   lucro_estimado NUMERIC(12, 2) GENERATED ALWAYS AS (
-    ROUND(((quantidade * valor_unitario) - (quantidade * custo_unitario))::NUMERIC, 2)
+    ROUND((GREATEST(subtotal - desconto, 0) - custo_total)::NUMERIC, 2)
   ) STORED,
   forma_pagamento TEXT NOT NULL DEFAULT 'Pix' CHECK (
     forma_pagamento IN (
@@ -206,12 +206,39 @@ CREATE TABLE IF NOT EXISTS public.vendas (
 );
 
 CREATE INDEX IF NOT EXISTS idx_vendas_user_id ON public.vendas(user_id);
-CREATE INDEX IF NOT EXISTS idx_vendas_receita_id ON public.vendas(receita_id);
 CREATE INDEX IF NOT EXISTS idx_vendas_data ON public.vendas(user_id, data_venda DESC);
 
 DROP TRIGGER IF EXISTS set_vendas_updated_at ON public.vendas;
 CREATE TRIGGER set_vendas_updated_at
   BEFORE UPDATE ON public.vendas
+  FOR EACH ROW
+  EXECUTE FUNCTION public.handle_updated_at();
+
+CREATE TABLE IF NOT EXISTS public.venda_itens (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL DEFAULT auth.uid() REFERENCES auth.users(id) ON DELETE CASCADE,
+  venda_id UUID NOT NULL REFERENCES public.vendas(id) ON DELETE CASCADE,
+  receita_id UUID NOT NULL REFERENCES public.receitas(id) ON DELETE RESTRICT,
+  quantidade NUMERIC(10, 2) NOT NULL CHECK (quantidade > 0),
+  valor_unitario NUMERIC(12, 2) NOT NULL CHECK (valor_unitario >= 0),
+  custo_unitario NUMERIC(12, 4) NOT NULL DEFAULT 0 CHECK (custo_unitario >= 0),
+  subtotal NUMERIC(12, 2) GENERATED ALWAYS AS (
+    ROUND((quantidade * valor_unitario)::NUMERIC, 2)
+  ) STORED,
+  custo_total NUMERIC(12, 2) GENERATED ALWAYS AS (
+    ROUND((quantidade * custo_unitario)::NUMERIC, 2)
+  ) STORED,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_venda_itens_user_id ON public.venda_itens(user_id);
+CREATE INDEX IF NOT EXISTS idx_venda_itens_venda_id ON public.venda_itens(venda_id);
+CREATE INDEX IF NOT EXISTS idx_venda_itens_receita_id ON public.venda_itens(receita_id);
+
+DROP TRIGGER IF EXISTS set_venda_itens_updated_at ON public.venda_itens;
+CREATE TRIGGER set_venda_itens_updated_at
+  BEFORE UPDATE ON public.venda_itens
   FOR EACH ROW
   EXECUTE FUNCTION public.handle_updated_at();
 
@@ -320,6 +347,7 @@ ALTER TABLE public.receita_ingredientes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.producao ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.custos_fixos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.vendas ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.venda_itens ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.financeiro ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.configuracoes ENABLE ROW LEVEL SECURITY;
 
@@ -452,6 +480,28 @@ CREATE POLICY "vendas_update_own" ON public.vendas
 
 DROP POLICY IF EXISTS "vendas_delete_own" ON public.vendas;
 CREATE POLICY "vendas_delete_own" ON public.vendas
+  FOR DELETE TO authenticated
+  USING (auth.uid() = user_id);
+
+-- Políticas: venda_itens
+DROP POLICY IF EXISTS "venda_itens_select_own" ON public.venda_itens;
+CREATE POLICY "venda_itens_select_own" ON public.venda_itens
+  FOR SELECT TO authenticated
+  USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "venda_itens_insert_own" ON public.venda_itens;
+CREATE POLICY "venda_itens_insert_own" ON public.venda_itens
+  FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "venda_itens_update_own" ON public.venda_itens;
+CREATE POLICY "venda_itens_update_own" ON public.venda_itens
+  FOR UPDATE TO authenticated
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "venda_itens_delete_own" ON public.venda_itens;
+CREATE POLICY "venda_itens_delete_own" ON public.venda_itens
   FOR DELETE TO authenticated
   USING (auth.uid() = user_id);
 

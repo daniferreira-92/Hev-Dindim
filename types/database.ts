@@ -112,14 +112,29 @@ export interface Financeiro {
   updated_at: string;
 }
 
-export interface Venda {
+export interface VendaItem {
   id: string;
   user_id: string;
+  venda_id: string;
   receita_id: string;
-  data_venda: string;
   quantidade: number;
   valor_unitario: number;
   custo_unitario: number;
+  subtotal: number;
+  custo_total: number;
+  created_at: string;
+  updated_at: string;
+  receitas?: Pick<Receita, 'id' | 'nome' | 'unidade_rendimento'> | null;
+}
+
+export interface Venda {
+  id: string;
+  user_id: string;
+  data_venda: string;
+  subtotal: number;
+  desconto: number;
+  custo_total: number;
+  total_unidades: number;
   valor_total: number;
   lucro_estimado: number;
   forma_pagamento: FormaPagamentoVenda;
@@ -127,7 +142,7 @@ export interface Venda {
   observacoes: string | null;
   created_at: string;
   updated_at: string;
-  receitas?: Pick<Receita, 'id' | 'nome' | 'unidade_rendimento'> | null;
+  venda_itens?: VendaItem[];
 }
 
 export interface Configuracao {

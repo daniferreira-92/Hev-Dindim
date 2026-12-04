@@ -14,6 +14,7 @@ import {
   PackageCheck,
   AlertTriangle,
   Sparkles,
+  Tag,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type {
@@ -46,27 +47,35 @@ const FORMAS_PAGAMENTO: FormaPagamentoVenda[] = [
   'iFood/Delivery',
 ];
 
+interface VendaItemDraft {
+  receita_id: string;
+  valor_unitario: string;
+  quantidade: string;
+  custo_unitario: string;
+}
+
 interface VendaFormState {
   data_venda: string;
-  receita_id: string;
-  quantidade: string;
-  valor_unitario: string;
-  custo_unitario: string;
   forma_pagamento: FormaPagamentoVenda;
   cliente: string;
   observacoes: string;
+  desconto: string;
+  itens: VendaItemDraft[];
 }
 
 const initialForm: VendaFormState = {
   data_venda: '',
-  receita_id: '',
-  quantidade: '1',
-  valor_unitario: '',
-  custo_unitario: '0',
   forma_pagamento: 'Pix',
   cliente: '',
   observacoes: '',
+  desconto: '0',
+  itens: [],
 };
+
+function parseNum(value: string): number {
+  const parsed = parseFloat(String(value).replace(',', '.'));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
 
 export default function VendasPage() {
   const [vendas, setVendas] = useState<Venda[]>([]);
@@ -102,7 +111,7 @@ export default function VendasPage() {
         const [vendasRes, receitasRes, prodRes] = await Promise.all([
           supabase
             .from('vendas')
-            .select('*, receitas(id, nome, unidade_rendimento)')
+            .select('*, venda_itens(*, receitas(id, nome, unidade_rendimento))')
             .order('data_venda', { ascending: false })
             .order('created_at', { ascending: false }),
           supabase
@@ -117,10 +126,12 @@ export default function VendasPage() {
         if (vendasRes.error) {
           if (
             vendasRes.error.code === '42P01' ||
+            vendasRes.error.code === 'PGRST200' ||
+            vendasRes.error.message.toLowerCase().includes('venda_itens') ||
             vendasRes.error.message.toLowerCase().includes('vendas')
           ) {
             throw new Error(
-              'A tabela "vendas" ainda não foi criada no Supabase. Execute o script SQL supabase/migrations/004_vendas.sql no SQL Editor do Supabase e atualize a página.'
+              'A tabela "venda_itens" ou a estrutura atualizada de "vendas" ainda não foi aplicada no Supabase. Execute o script SQL supabase/migrations/005_venda_itens_desconto.sql no SQL Editor do Supabase e atualize a página.'
             );
           }
           throw vendasRes.error;
@@ -167,7 +178,7 @@ export default function VendasPage() {
     return map;
   }, [receitas]);
 
-  // Saldo disponível por sabor: Total Produzido (não cancelado) - Total Vendido
+  // Saldo disponível por sabor: Total Produzido (não cancelado) - Total Vendido (em venda_itens)
   const stockByRecipe = useMemo(() => {
     const produced = new Map<string, number>();
     for (const p of producoes) {
@@ -180,7 +191,12 @@ export default function VendasPage() {
 
     const sold = new Map<string, number>();
     for (const v of vendas) {
-      sold.set(v.receita_id, (sold.get(v.receita_id) ?? 0) + Number(v.quantidade));
+      for (const item of v.venda_itens ?? []) {
+        sold.set(
+          item.receita_id,
+          (sold.get(item.receita_id) ?? 0) + Number(item.quantidade)
+        );
+      }
     }
 
     const map = new Map<
@@ -245,9 +261,13 @@ export default function VendasPage() {
         !monthFilter || item.data_venda.startsWith(monthFilter);
       const matchPayment =
         paymentFilter === 'todos' || item.forma_pagamento === paymentFilter;
+      const flavorsText = (item.venda_itens ?? [])
+        .map((it) => it.receitas?.nome ?? '')
+        .join(' ')
+        .toLowerCase();
       const matchSearch =
         !q ||
-        (item.receitas?.nome ?? '').toLowerCase().includes(q) ||
+        flavorsText.includes(q) ||
         (item.cliente ?? '').toLowerCase().includes(q) ||
         (item.observacoes ?? '').toLowerCase().includes(q);
       return matchPeriod && matchMonth && matchPayment && matchSearch;
@@ -261,7 +281,7 @@ export default function VendasPage() {
       0
     );
     const unidadesVendidas = filteredVendas.reduce(
-      (sum, v) => sum + Number(v.quantidade),
+      (sum, v) => sum + Number(v.total_unidades),
       0
     );
     const lucroEstimado = filteredVendas.reduce(
@@ -282,46 +302,83 @@ export default function VendasPage() {
     };
   }, [filteredVendas]);
 
-  const liveCalc = useMemo(() => {
-    const qtd = parseFloat(form.quantidade.replace(',', '.')) || 0;
-    const valorUnit = parseFloat(form.valor_unitario.replace(',', '.')) || 0;
-    const custoUnit = parseFloat(form.custo_unitario.replace(',', '.')) || 0;
+  // Cálculos ao vivo do carrinho no modal
+  const liveOrder = useMemo(() => {
+    let subtotal = 0;
+    let custoTotal = 0;
+    let totalUnidades = 0;
 
-    const total = qtd * valorUnit;
-    const custoTotal = qtd * custoUnit;
-    const lucro = total - custoTotal;
-    const margem = total > 0 ? (lucro / total) * 100 : 0;
-
-    return { total, custoTotal, lucro, margem };
-  }, [form.quantidade, form.valor_unitario, form.custo_unitario]);
-
-  const selectedStockInfo = useMemo(() => {
-    if (!form.receita_id) return null;
-    const base = stockByRecipe.get(form.receita_id);
-    if (!base) return null;
-    // Se estiver editando uma venda deste mesmo sabor, devolve a qtd anterior no cálculo
-    const prevQty =
-      editing && editing.receita_id === form.receita_id
-        ? Number(editing.quantidade)
-        : 0;
-    return {
-      ...base,
-      disponivelAjustado: base.disponivel + prevQty,
-    };
-  }, [form.receita_id, stockByRecipe, editing]);
-
-  function applyRecipeDefaults(receitaId: string) {
-    const receita = receitasMap.get(receitaId);
-    if (!receita) {
-      setForm((prev) => ({ ...prev, receita_id: receitaId }));
-      return;
+    for (const row of form.itens) {
+      const qtd = Math.max(0, parseNum(row.quantidade));
+      const unit = Math.max(0, parseNum(row.valor_unitario));
+      const cost = Math.max(0, parseNum(row.custo_unitario));
+      subtotal += qtd * unit;
+      custoTotal += qtd * cost;
+      totalUnidades += qtd;
     }
-    setForm((prev) => ({
-      ...prev,
-      receita_id: receitaId,
-      valor_unitario: Number(receita.preco_sugerido_venda).toFixed(2),
-      custo_unitario: Number(receita.custo_unitario).toFixed(4),
-    }));
+
+    const desconto = Math.max(0, parseNum(form.desconto));
+    const totalFinal = Math.max(0, subtotal - desconto);
+    const lucro = totalFinal - custoTotal;
+    const margem = totalFinal > 0 ? (lucro / totalFinal) * 100 : 0;
+
+    return {
+      subtotal,
+      desconto,
+      totalFinal,
+      custoTotal,
+      totalUnidades,
+      lucro,
+      margem,
+    };
+  }, [form.itens, form.desconto]);
+
+  // Verifica se algum sabor no carrinho ultrapassa o saldo disponível produzido
+  const stockWarnings = useMemo(() => {
+    const requestedByRecipe = new Map<string, number>();
+    for (const row of form.itens) {
+      if (!row.receita_id) continue;
+      const qtd = parseNum(row.quantidade);
+      if (qtd <= 0) continue;
+      requestedByRecipe.set(
+        row.receita_id,
+        (requestedByRecipe.get(row.receita_id) ?? 0) + qtd
+      );
+    }
+
+    const prevByRecipe = new Map<string, number>();
+    if (editing) {
+      for (const oldItem of editing.venda_itens ?? []) {
+        prevByRecipe.set(
+          oldItem.receita_id,
+          (prevByRecipe.get(oldItem.receita_id) ?? 0) + Number(oldItem.quantidade)
+        );
+      }
+    }
+
+    const warnings: { nome: string; disponivel: number; pedido: number }[] = [];
+    for (const [receitaId, pedido] of requestedByRecipe.entries()) {
+      const st = stockByRecipe.get(receitaId);
+      if (!st || st.produzido <= 0) continue;
+      const disponivelAjustado =
+        st.disponivel + (prevByRecipe.get(receitaId) ?? 0);
+      if (pedido > disponivelAjustado) {
+        const nome = receitasMap.get(receitaId)?.nome ?? 'Sabor';
+        warnings.push({ nome, disponivel: disponivelAjustado, pedido });
+      }
+    }
+    return warnings;
+  }, [form.itens, stockByRecipe, editing, receitasMap]);
+
+  function makeDraftFromRecipe(receita?: ReceitaComCusto): VendaItemDraft {
+    return {
+      receita_id: receita?.id ?? '',
+      valor_unitario: receita
+        ? Number(receita.preco_sugerido_venda).toFixed(2)
+        : '',
+      quantidade: '1',
+      custo_unitario: receita ? Number(receita.custo_unitario).toFixed(4) : '0',
+    };
   }
 
   function openNewModal(preselectedReceitaId?: string) {
@@ -332,136 +389,301 @@ export default function VendasPage() {
 
     setForm({
       data_venda: getTodayISO(),
-      receita_id: target?.id ?? '',
-      quantidade: '1',
-      valor_unitario: target
-        ? Number(target.preco_sugerido_venda).toFixed(2)
-        : '',
-      custo_unitario: target ? Number(target.custo_unitario).toFixed(4) : '0',
       forma_pagamento: 'Pix',
       cliente: '',
       observacoes: '',
+      desconto: '0',
+      itens: [makeDraftFromRecipe(target)],
     });
     setModalOpen(true);
   }
 
-  function openEditModal(item: Venda) {
-    setEditing(item);
+  function openEditModal(venda: Venda) {
+    setEditing(venda);
+    const existingItems = venda.venda_itens ?? [];
     setForm({
-      data_venda: item.data_venda,
-      receita_id: item.receita_id,
-      quantidade: String(item.quantidade),
-      valor_unitario: String(item.valor_unitario),
-      custo_unitario: String(item.custo_unitario),
-      forma_pagamento: item.forma_pagamento,
-      cliente: item.cliente ?? '',
-      observacoes: item.observacoes ?? '',
+      data_venda: venda.data_venda,
+      forma_pagamento: venda.forma_pagamento,
+      cliente: venda.cliente ?? '',
+      observacoes: venda.observacoes ?? '',
+      desconto: String(venda.desconto ?? 0),
+      itens:
+        existingItems.length > 0
+          ? existingItems.map((it) => ({
+              receita_id: it.receita_id,
+              valor_unitario: Number(it.valor_unitario).toFixed(2),
+              quantidade: String(it.quantidade),
+              custo_unitario: String(it.custo_unitario),
+            }))
+          : [makeDraftFromRecipe(receitas[0])],
     });
     setModalOpen(true);
+  }
+
+  function addItemRow() {
+    if (receitas.length === 0) return;
+    const usedIds = new Set(form.itens.map((i) => i.receita_id));
+    const nextRecipe = receitas.find((r) => !usedIds.has(r.id)) ?? receitas[0];
+    setForm((prev) => ({
+      ...prev,
+      itens: [...prev.itens, makeDraftFromRecipe(nextRecipe)],
+    }));
+  }
+
+  function removeItemRow(index: number) {
+    if (form.itens.length <= 1) return;
+    setForm((prev) => ({
+      ...prev,
+      itens: prev.itens.filter((_, i) => i !== index),
+    }));
+  }
+
+  function handleItemRecipeChange(index: number, receitaId: string) {
+    const receita = receitasMap.get(receitaId);
+    setForm((prev) => {
+      const next = [...prev.itens];
+      next[index] = {
+        ...next[index],
+        receita_id: receitaId,
+        valor_unitario: receita
+          ? Number(receita.preco_sugerido_venda).toFixed(2)
+          : next[index].valor_unitario,
+        custo_unitario: receita
+          ? Number(receita.custo_unitario).toFixed(4)
+          : '0',
+      };
+      return { ...prev, itens: next };
+    });
+  }
+
+  function updateItemField(
+    index: number,
+    field: 'valor_unitario' | 'quantidade',
+    value: string
+  ) {
+    setForm((prev) => {
+      const next = [...prev.itens];
+      next[index] = { ...next[index], [field]: value };
+      return { ...prev, itens: next };
+    });
   }
 
   async function handleSave(event: React.FormEvent) {
     event.preventDefault();
     setFeedback(null);
 
-    const qtd = parseFloat(form.quantidade.replace(',', '.'));
-    const valorUnit = parseFloat(form.valor_unitario.replace(',', '.'));
-    const custoUnit = parseFloat(form.custo_unitario.replace(',', '.')) || 0;
-
-    if (!form.receita_id) {
-      setFeedback({ type: 'error', message: 'Selecione o sabor vendido.' });
-      return;
-    }
-    if (Number.isNaN(qtd) || qtd <= 0) {
+    if (form.itens.length === 0) {
       setFeedback({
         type: 'error',
-        message: 'A quantidade vendida deve ser maior que zero.',
-      });
-      return;
-    }
-    if (Number.isNaN(valorUnit) || valorUnit < 0) {
-      setFeedback({
-        type: 'error',
-        message: 'Informe um valor unitário válido.',
+        message: 'Adicione pelo menos um sabor ao pedido.',
       });
       return;
     }
 
-    const receitaNome = receitasMap.get(form.receita_id)?.nome ?? 'Produto';
+    const validItems: {
+      receita_id: string;
+      quantidade: number;
+      valor_unitario: number;
+      custo_unitario: number;
+      nome: string;
+    }[] = [];
+
+    for (let i = 0; i < form.itens.length; i++) {
+      const row = form.itens[i];
+      const qtd = parseNum(row.quantidade);
+      const unit = parseNum(row.valor_unitario);
+      const cost = Math.max(0, parseNum(row.custo_unitario));
+
+      if (!row.receita_id) {
+        setFeedback({
+          type: 'error',
+          message: `Selecione o sabor na linha ${i + 1}.`,
+        });
+        return;
+      }
+      if (qtd <= 0) {
+        setFeedback({
+          type: 'error',
+          message: `A quantidade na linha ${i + 1} deve ser maior que zero.`,
+        });
+        return;
+      }
+      if (unit < 0) {
+        setFeedback({
+          type: 'error',
+          message: `Informe um valor unitário válido na linha ${i + 1}.`,
+        });
+        return;
+      }
+
+      validItems.push({
+        receita_id: row.receita_id,
+        quantidade: qtd,
+        valor_unitario: unit,
+        custo_unitario: cost,
+        nome: receitasMap.get(row.receita_id)?.nome ?? 'Produto',
+      });
+    }
+
+    const subtotal =
+      Math.round(
+        validItems.reduce((s, it) => s + it.quantidade * it.valor_unitario, 0) *
+          100
+      ) / 100;
+    const custoTotal =
+      Math.round(
+        validItems.reduce((s, it) => s + it.quantidade * it.custo_unitario, 0) *
+          100
+      ) / 100;
+    const totalUnidades =
+      Math.round(validItems.reduce((s, it) => s + it.quantidade, 0) * 100) /
+      100;
+    const desconto = Math.max(0, Math.round(parseNum(form.desconto) * 100) / 100);
+
+    if (desconto > subtotal) {
+      setFeedback({
+        type: 'error',
+        message: 'O desconto não pode ser maior que o subtotal dos itens.',
+      });
+      return;
+    }
+
+    const valorTotalFinal = Math.max(
+      0,
+      Math.round((subtotal - desconto) * 100) / 100
+    );
+
     const clienteTrim = form.cliente.trim();
     const obsTrim = form.observacoes.trim();
-    const valorTotal = Math.round(qtd * valorUnit * 100) / 100;
-    const descricaoFinanceiro = `Venda - ${receitaNome} (${formatNumber(qtd)} un)${
+
+    // Descrição resumida para o Financeiro: ex. "Venda: 3x Ninho com Nutella, 2x Morango"
+    const resumoSabores = validItems
+      .map((it) => `${formatNumber(it.quantidade)}x ${it.nome}`)
+      .join(', ');
+    const descricaoFinanceiro = `Venda: ${resumoSabores}${
       clienteTrim ? ` • ${clienteTrim}` : ''
-    }`;
+    }${desconto > 0 ? ` (desc. ${formatCurrency(desconto)})` : ''}`;
 
     setSaving(true);
     try {
       const supabase = createClient();
-      const payload = {
+      const vendaPayload = {
         data_venda: form.data_venda || getTodayISO(),
-        receita_id: form.receita_id,
-        quantidade: qtd,
-        valor_unitario: valorUnit,
-        custo_unitario: Math.max(0, custoUnit),
+        subtotal,
+        desconto,
+        custo_total: custoTotal,
+        total_unidades: totalUnidades,
         forma_pagamento: form.forma_pagamento,
         cliente: clienteTrim || null,
         observacoes: obsTrim || null,
       };
 
       if (editing) {
-        const { error } = await supabase
+        const { error: updErr } = await supabase
           .from('vendas')
-          .update(payload)
+          .update(vendaPayload)
           .eq('id', editing.id);
-        if (error) throw error;
+        if (updErr) throw updErr;
 
-        // Atualiza também o lançamento correspondente no Financeiro
-        if (valorTotal > 0) {
-          const { error: finErr } = await supabase
+        // Substitui os itens do pedido
+        const { error: delItemsErr } = await supabase
+          .from('venda_itens')
+          .delete()
+          .eq('venda_id', editing.id);
+        if (delItemsErr) throw delItemsErr;
+
+        const { error: insItemsErr } = await supabase
+          .from('venda_itens')
+          .insert(
+            validItems.map((it) => ({
+              venda_id: editing.id,
+              receita_id: it.receita_id,
+              quantidade: it.quantidade,
+              valor_unitario: it.valor_unitario,
+              custo_unitario: it.custo_unitario,
+            }))
+          );
+        if (insItemsErr) throw insItemsErr;
+
+        // Atualiza o lançamento correspondente no Financeiro
+        if (valorTotalFinal > 0) {
+          const { data: updatedFin, error: finUpdErr } = await supabase
             .from('financeiro')
             .update({
-              data_lancamento: payload.data_venda,
+              data_lancamento: vendaPayload.data_venda,
               descricao: descricaoFinanceiro,
-              valor: valorTotal,
-              forma_pagamento: payload.forma_pagamento,
-              observacoes: payload.observacoes,
+              valor: valorTotalFinal,
+              forma_pagamento: vendaPayload.forma_pagamento,
+              observacoes: vendaPayload.observacoes,
             })
-            .eq('venda_id', editing.id);
-          if (finErr) throw finErr;
+            .eq('venda_id', editing.id)
+            .select('id');
+          if (finUpdErr) throw finUpdErr;
+
+          // Se não existia lançamento financeiro (ex: valor anterior era 0), cria agora
+          if (!updatedFin || updatedFin.length === 0) {
+            const { error: finInsErr } = await supabase
+              .from('financeiro')
+              .insert({
+                data_lancamento: vendaPayload.data_venda,
+                tipo: 'receita',
+                categoria: 'Venda',
+                descricao: descricaoFinanceiro,
+                valor: valorTotalFinal,
+                status: 'pago',
+                forma_pagamento: vendaPayload.forma_pagamento,
+                venda_id: editing.id,
+                observacoes: vendaPayload.observacoes,
+              });
+            if (finInsErr) throw finInsErr;
+          }
+        } else {
+          await supabase.from('financeiro').delete().eq('venda_id', editing.id);
         }
 
         setFeedback({
           type: 'success',
-          message: `Venda de "${receitaNome}" atualizada e sincronizada com o Financeiro!`,
+          message: `Pedido atualizado (${formatCurrency(valorTotalFinal)}) e sincronizado com o Financeiro!`,
         });
       } else {
-        const { data: inserted, error } = await supabase
+        const { data: inserted, error: insErr } = await supabase
           .from('vendas')
-          .insert(payload)
+          .insert(vendaPayload)
           .select('id, valor_total')
           .single();
-        if (error) throw error;
+        if (insErr) throw insErr;
 
-        // Lança automaticamente a entrada no Financeiro
-        if (inserted && Number(inserted.valor_total) > 0) {
+        const { error: itemsErr } = await supabase.from('venda_itens').insert(
+          validItems.map((it) => ({
+            venda_id: inserted.id,
+            receita_id: it.receita_id,
+            quantidade: it.quantidade,
+            valor_unitario: it.valor_unitario,
+            custo_unitario: it.custo_unitario,
+          }))
+        );
+        if (itemsErr) throw itemsErr;
+
+        if (Number(inserted.valor_total) > 0) {
           const { error: finErr } = await supabase.from('financeiro').insert({
-            data_lancamento: payload.data_venda,
+            data_lancamento: vendaPayload.data_venda,
             tipo: 'receita',
             categoria: 'Venda',
             descricao: descricaoFinanceiro,
             valor: Number(inserted.valor_total),
             status: 'pago',
-            forma_pagamento: payload.forma_pagamento,
+            forma_pagamento: vendaPayload.forma_pagamento,
             venda_id: inserted.id,
-            observacoes: payload.observacoes,
+            observacoes: vendaPayload.observacoes,
           });
           if (finErr) throw finErr;
         }
 
         setFeedback({
           type: 'success',
-          message: `Venda registrada (${formatCurrency(valorTotal)}) e lançada automaticamente no Financeiro!`,
+          message: `Venda registrada (${formatCurrency(valorTotalFinal)}) com ${
+            validItems.length
+          } sabor(es) e lançada no Financeiro!`,
         });
       }
 
@@ -478,33 +700,38 @@ export default function VendasPage() {
     }
   }
 
-  async function handleDelete(item: Venda) {
+  async function handleDelete(venda: Venda) {
+    const itensResumo = (venda.venda_itens ?? [])
+      .map(
+        (it) =>
+          `${formatNumber(it.quantidade)}x ${it.receitas?.nome ?? 'Sabor'}`
+      )
+      .join(', ');
+
     const confirmed = window.confirm(
-      `Deseja excluir esta venda de "${
-        item.receitas?.nome ?? 'Produto'
-      }" (${formatCurrency(
-        item.valor_total
-      )})? O lançamento financeiro correspondente também será estornado do caixa.`
+      `Deseja excluir este pedido (${
+        itensResumo || 'Venda'
+      } — ${formatCurrency(
+        venda.valor_total
+      )})? O lançamento financeiro e o saldo disponível dos sabores serão estornados automaticamente.`
     );
     if (!confirmed) return;
 
     setFeedback(null);
     try {
       const supabase = createClient();
-
-      // Estorna explicitamente o lançamento financeiro vinculado (além do ON DELETE CASCADE)
-      await supabase.from('financeiro').delete().eq('venda_id', item.id);
+      await supabase.from('financeiro').delete().eq('venda_id', venda.id);
 
       const { error } = await supabase
         .from('vendas')
         .delete()
-        .eq('id', item.id);
+        .eq('id', venda.id);
       if (error) throw error;
 
       setFeedback({
         type: 'success',
         message:
-          'Venda excluída e lançamento estornado automaticamente do Financeiro!',
+          'Pedido excluído! O valor foi estornado do Financeiro e o saldo dos sabores foi devolvido.',
       });
       setRefreshKey((k) => k + 1);
     } catch (err) {
@@ -516,12 +743,6 @@ export default function VendasPage() {
     }
   }
 
-  const parsedQtd = parseFloat(form.quantidade.replace(',', '.')) || 0;
-  const exceedsStock =
-    selectedStockInfo !== null &&
-    selectedStockInfo.produzido > 0 &&
-    parsedQtd > selectedStockInfo.disponivelAjustado;
-
   return (
     <div className="space-y-6">
       {/* Cabeçalho */}
@@ -531,8 +752,8 @@ export default function VendasPage() {
             Vendas
           </h1>
           <p className="text-sm text-[#6e5a53] mt-1">
-            Registre suas vendas diárias com lançamento automático no caixa e
-            controle de saldo disponível por sabor.
+            Registre pedidos com um ou vários sabores, aplique descontos e
+            atualize o caixa e o saldo por sabor automaticamente.
           </p>
         </div>
         <button
@@ -584,7 +805,7 @@ export default function VendasPage() {
             {formatCurrency(summary.totalVendido)}
           </p>
           <p className="text-xs text-[#8c766d] mt-1">
-            {summary.count} venda(s) no período
+            {summary.count} pedido(s) no período
           </p>
         </div>
 
@@ -605,7 +826,7 @@ export default function VendasPage() {
             {summary.count > 0
               ? formatNumber(summary.unidadesVendidas / summary.count, 1)
               : '0'}{' '}
-            un por venda
+            un por pedido
           </p>
         </div>
 
@@ -653,64 +874,65 @@ export default function VendasPage() {
         </div>
       </div>
 
-      {/* Saldo Disponível por Sabor (Produzido - Vendido) */}
+      {/* Saldo Disponível por Sabor */}
       {!loading && flavorStockList.length > 0 && (
         <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-extrabold text-[#2b1b17] flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-brand" />
-                Saldo Disponível para Venda por Sabor
-              </h2>
-              <p className="text-xs text-[#8c766d]">
-                Calculado automaticamente (Lotes Produzidos − Vendas). Clique em
-                um sabor para vender rápido.
-              </p>
-            </div>
+          <div>
+            <h2 className="text-sm font-extrabold text-[#2b1b17] flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-brand" />
+              Saldo Disponível para Venda por Sabor
+            </h2>
+            <p className="text-xs text-[#8c766d]">
+              Calculado automaticamente (Lotes Produzidos − Itens Vendidos).
+              Clique em um sabor para iniciar um pedido com ele.
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-            {flavorStockList.map(({ receita, produzido, vendido, disponivel }) => {
-              const isOut = disponivel <= 0;
-              const isLow = disponivel > 0 && disponivel <= 5;
-              return (
-                <button
-                  key={receita.id}
-                  type="button"
-                  onClick={() => openNewModal(receita.id)}
-                  className="text-left p-3 rounded-xl border border-[#efe5da] bg-[#fcfaf7] hover:bg-white hover:border-brand transition-all cursor-pointer group"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="text-xs font-bold text-[#2b1b17] group-hover:text-brand truncate">
-                      {receita.nome}
+            {flavorStockList.map(
+              ({ receita, produzido, vendido, disponivel }) => {
+                const isOut = disponivel <= 0;
+                const isLow = disponivel > 0 && disponivel <= 5;
+                return (
+                  <button
+                    key={receita.id}
+                    type="button"
+                    onClick={() => openNewModal(receita.id)}
+                    className="text-left p-3 rounded-xl border border-[#efe5da] bg-[#fcfaf7] hover:bg-white hover:border-brand transition-all cursor-pointer group"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-xs font-bold text-[#2b1b17] group-hover:text-brand truncate">
+                        {receita.nome}
+                      </p>
+                      <span
+                        className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
+                          isOut
+                            ? 'bg-red-50 text-red-700'
+                            : isLow
+                            ? 'bg-amber-50 text-amber-700'
+                            : 'bg-emerald-50 text-emerald-700'
+                        }`}
+                      >
+                        {formatNumber(disponivel)} {receita.unidade_rendimento}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#8c766d] mt-1">
+                      Prod: {formatNumber(produzido)} • Vend:{' '}
+                      {formatNumber(vendido)} •{' '}
+                      <span className="font-semibold text-[#54413b]">
+                        {formatCurrency(receita.preco_sugerido_venda)}
+                      </span>
                     </p>
-                    <span
-                      className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
-                        isOut
-                          ? 'bg-red-50 text-red-700'
-                          : isLow
-                          ? 'bg-amber-50 text-amber-700'
-                          : 'bg-emerald-50 text-emerald-700'
-                      }`}
-                    >
-                      {formatNumber(disponivel)} {receita.unidade_rendimento}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-[#8c766d] mt-1">
-                    Prod: {formatNumber(produzido)} • Vend: {formatNumber(vendido)} •{' '}
-                    <span className="font-semibold text-[#54413b]">
-                      {formatCurrency(receita.preco_sugerido_venda)}
-                    </span>
-                  </p>
-                </button>
-              );
-            })}
+                  </button>
+                );
+              }
+            )}
           </div>
         </div>
       )}
 
       {/* Filtros */}
-      <div className="bg-white rounded-2xl border border-[#eae0d5] p-4 space-y-3">
+      <div className="bg-white rounded-2xl border border-[#eae0d5] p-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="relative">
             <Search className="w-4 h-4 text-[#9c867c] absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -774,7 +996,7 @@ export default function VendasPage() {
         </div>
       </div>
 
-      {/* Histórico de Vendas */}
+      {/* Histórico de Pedidos */}
       {loading ? (
         <LoadingState message="Carregando histórico de vendas..." />
       ) : filteredVendas.length === 0 ? (
@@ -787,7 +1009,7 @@ export default function VendasPage() {
           }
           description={
             vendas.length === 0
-              ? 'Registre sua primeira venda para atualizar automaticamente o caixa, o lucro estimado e o saldo disponível por sabor.'
+              ? 'Registre seu primeiro pedido com um ou mais sabores para atualizar o caixa, o lucro e o saldo disponível.'
               : 'Tente alterar o período, a forma de pagamento ou o termo de busca.'
           }
           actionLabel={
@@ -808,88 +1030,112 @@ export default function VendasPage() {
               <thead>
                 <tr className="border-b border-[#f0e7dd] bg-[#fcfaf7] text-[11px] font-bold uppercase tracking-wider text-[#8c766d]">
                   <th className="py-3.5 px-5">Data</th>
-                  <th className="py-3.5 px-4">Sabor / Cliente</th>
-                  <th className="py-3.5 px-4">Qtd.</th>
-                  <th className="py-3.5 px-4">Valor Unit.</th>
-                  <th className="py-3.5 px-4">Total</th>
+                  <th className="py-3.5 px-4">Sabores do Pedido / Cliente</th>
+                  <th className="py-3.5 px-4">Unidades</th>
+                  <th className="py-3.5 px-4">Total Final</th>
                   <th className="py-3.5 px-4">Lucro Est.</th>
                   <th className="py-3.5 px-4">Pagamento</th>
                   <th className="py-3.5 px-5 text-right">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#f4ece3] text-sm">
-                {filteredVendas.map((item) => {
+                {filteredVendas.map((venda) => {
+                  const itens = venda.venda_itens ?? [];
                   const margem =
-                    Number(item.valor_total) > 0
-                      ? (Number(item.lucro_estimado) /
-                          Number(item.valor_total)) *
+                    Number(venda.valor_total) > 0
+                      ? (Number(venda.lucro_estimado) /
+                          Number(venda.valor_total)) *
                         100
                       : 0;
+                  const temDesconto = Number(venda.desconto) > 0;
 
                   return (
                     <tr
-                      key={item.id}
-                      className="hover:bg-[#fdfaf6] transition-colors"
+                      key={venda.id}
+                      className="hover:bg-[#fdfaf6] transition-colors align-top"
                     >
-                      <td className="py-4 px-5 font-semibold text-[#54413b]">
-                        {formatDate(item.data_venda)}
+                      <td className="py-4 px-5 font-semibold text-[#54413b] whitespace-nowrap">
+                        {formatDate(venda.data_venda)}
                       </td>
                       <td className="py-4 px-4">
-                        <p className="font-bold text-[#2b1b17]">
-                          {item.receitas?.nome ?? 'Receita'}
-                        </p>
-                        {(item.cliente || item.observacoes) && (
-                          <p className="text-xs text-[#8c766d] mt-0.5">
-                            {[item.cliente, item.observacoes]
+                        <div className="flex flex-wrap gap-1.5">
+                          {itens.length > 0 ? (
+                            itens.map((it) => (
+                              <span
+                                key={it.id}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand-soft text-[#2b1b17] border border-brand-border text-xs font-semibold"
+                              >
+                                <span className="font-extrabold text-brand">
+                                  {formatNumber(it.quantidade)}x
+                                </span>
+                                <span>{it.receitas?.nome ?? 'Sabor'}</span>
+                                <span className="text-[11px] text-[#8c766d]">
+                                  ({formatCurrency(it.valor_unitario)})
+                                </span>
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-xs text-[#8c766d]">
+                              Pedido sem itens
+                            </span>
+                          )}
+                        </div>
+                        {(venda.cliente || venda.observacoes) && (
+                          <p className="text-xs text-[#8c766d] mt-1.5">
+                            {[venda.cliente, venda.observacoes]
                               .filter(Boolean)
                               .join(' • ')}
                           </p>
                         )}
                       </td>
-                      <td className="py-4 px-4 font-semibold text-[#54413b]">
-                        {formatNumber(item.quantidade)}{' '}
-                        {item.receitas?.unidade_rendimento ?? 'un'}
+                      <td className="py-4 px-4 font-semibold text-[#54413b] whitespace-nowrap">
+                        {formatNumber(venda.total_unidades)} un
                       </td>
-                      <td className="py-4 px-4 font-semibold text-[#2b1b17]">
-                        {formatCurrency(item.valor_unitario)}
+                      <td className="py-4 px-4 whitespace-nowrap">
+                        <p className="font-extrabold text-[#2b1b17]">
+                          {formatCurrency(venda.valor_total)}
+                        </p>
+                        {temDesconto && (
+                          <p className="text-[11px] text-amber-700 font-semibold mt-0.5">
+                            Sub {formatCurrency(venda.subtotal)} • Desc -
+                            {formatCurrency(venda.desconto)}
+                          </p>
+                        )}
                       </td>
-                      <td className="py-4 px-4 font-extrabold text-[#2b1b17]">
-                        {formatCurrency(item.valor_total)}
-                      </td>
-                      <td className="py-4 px-4">
+                      <td className="py-4 px-4 whitespace-nowrap">
                         <p
                           className={`font-extrabold ${
-                            Number(item.lucro_estimado) >= 0
+                            Number(venda.lucro_estimado) >= 0
                               ? 'text-emerald-600'
                               : 'text-red-600'
                           }`}
                         >
-                          {formatCurrency(item.lucro_estimado)}
+                          {formatCurrency(venda.lucro_estimado)}
                         </p>
                         <p className="text-[11px] text-[#8c766d]">
                           {formatPercent(margem)} margem
                         </p>
                       </td>
-                      <td className="py-4 px-4">
+                      <td className="py-4 px-4 whitespace-nowrap">
                         <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#f6f1eb] text-[#54413b] text-xs font-semibold">
-                          {item.forma_pagamento}
+                          {venda.forma_pagamento}
                         </span>
                       </td>
-                      <td className="py-4 px-5 text-right">
+                      <td className="py-4 px-5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => openEditModal(item)}
+                            onClick={() => openEditModal(venda)}
                             className="p-2 rounded-xl text-[#6e5a53] hover:text-brand hover:bg-brand-soft transition-colors cursor-pointer"
-                            title="Editar venda"
+                            title="Editar pedido"
                           >
                             <Pencil className="w-4 h-4" />
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleDelete(item)}
+                            onClick={() => handleDelete(venda)}
                             className="p-2 rounded-xl text-[#6e5a53] hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                            title="Excluir venda e estornar do Financeiro"
+                            title="Excluir pedido (estorna financeiro e saldo)"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -904,16 +1150,17 @@ export default function VendasPage() {
         </div>
       )}
 
-      {/* Modal Nova / Editar Venda */}
+      {/* Modal Carrinho / Pedido com Múltiplos Sabores */}
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editing ? 'Editar Venda' : 'Registrar Nova Venda'}
-        subtitle="O preço sugerido e o custo são puxados da receita e a entrada é lançada automaticamente no Financeiro."
-        maxWidthClass="max-w-xl"
+        title={editing ? 'Editar Pedido de Venda' : 'Registrar Nova Venda'}
+        subtitle="Adicione um ou vários sabores no mesmo pedido, aplique desconto se desejar e lance direto no caixa."
+        maxWidthClass="max-w-3xl"
       >
-        <form onSubmit={handleSave} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <form onSubmit={handleSave} className="space-y-5">
+          {/* Dados gerais do pedido */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
               <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
                 Data da Venda *
@@ -931,7 +1178,7 @@ export default function VendasPage() {
 
             <div>
               <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-                Forma de Pagamento *
+                Pagamento *
               </label>
               <select
                 value={form.forma_pagamento}
@@ -950,90 +1197,7 @@ export default function VendasPage() {
                 ))}
               </select>
             </div>
-          </div>
 
-          <div>
-            <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-              Receita / Sabor Vendido *
-            </label>
-            <select
-              required
-              value={form.receita_id}
-              onChange={(e) => applyRecipeDefaults(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
-            >
-              <option value="">Selecione um sabor...</option>
-              {receitas.map((r) => {
-                const st = stockByRecipe.get(r.id);
-                const saldoLabel =
-                  st && st.produzido > 0
-                    ? ` • Saldo: ${formatNumber(st.disponivel)} ${r.unidade_rendimento}`
-                    : '';
-                return (
-                  <option key={r.id} value={r.id}>
-                    {r.nome} — {formatCurrency(r.preco_sugerido_venda)}
-                    {saldoLabel}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-                Quantidade Vendida (un) *
-              </label>
-              <input
-                type="number"
-                step="any"
-                min="0.01"
-                required
-                value={form.quantidade}
-                onChange={(e) =>
-                  setForm({ ...form, quantidade: e.target.value })
-                }
-                placeholder="Ex: 5"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-                Valor Unitário (R$) *
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                required
-                value={form.valor_unitario}
-                onChange={(e) =>
-                  setForm({ ...form, valor_unitario: e.target.value })
-                }
-                placeholder="Ex: 6.50"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
-              />
-              <p className="text-[11px] text-[#8c766d] mt-1">
-                Editável caso haja desconto ou taxa de entrega/app.
-              </p>
-            </div>
-          </div>
-
-          {exceedsStock && selectedStockInfo && (
-            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
-              <span>
-                Saldo disponível atual deste sabor:{' '}
-                <strong>
-                  {formatNumber(selectedStockInfo.disponivelAjustado)} un
-                </strong>
-                . Você ainda pode registrar esta venda normalmente.
-              </span>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
                 Cliente (opcional)
@@ -1042,14 +1206,14 @@ export default function VendasPage() {
                 type="text"
                 value={form.cliente}
                 onChange={(e) => setForm({ ...form, cliente: e.target.value })}
-                placeholder="Ex: Maria, Pedido iFood #42..."
+                placeholder="Ex: Maria, iFood #42"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
             </div>
 
             <div>
               <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-                Observação (opcional)
+                Observação
               </label>
               <input
                 type="text"
@@ -1057,40 +1221,243 @@ export default function VendasPage() {
                 onChange={(e) =>
                   setForm({ ...form, observacoes: e.target.value })
                 }
-                placeholder="Ex: Desconto combo 5 un..."
+                placeholder="Ex: Combo festa..."
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
             </div>
           </div>
 
-          {/* Preview ao vivo */}
-          <div className="p-4 rounded-2xl brand-hero-gradient text-white grid grid-cols-3 gap-3">
+          {/* Lista dinâmica de Sabores */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-extrabold text-[#2b1b17]">
+                  Sabores do Pedido ({form.itens.length})
+                </p>
+                <p className="text-xs text-[#8c766d]">
+                  Selecione cada sabor, ajuste o preço unitário se necessário e
+                  informe a quantidade.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={addItemRow}
+                disabled={receitas.length === 0}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand-soft hover:bg-brand-soft-hover text-brand border border-brand-border text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Adicionar sabor</span>
+              </button>
+            </div>
+
+            {/* Cabeçalho das colunas (desktop) */}
+            <div className="hidden sm:grid sm:grid-cols-12 gap-2 px-3 text-[11px] font-bold uppercase tracking-wider text-[#8c766d]">
+              <div className="col-span-5">Sabor / Receita</div>
+              <div className="col-span-2">Valor Unit. (R$)</div>
+              <div className="col-span-2">Qtd. (un)</div>
+              <div className="col-span-2 text-right">Subtotal</div>
+              <div className="col-span-1" />
+            </div>
+
+            <div className="space-y-2.5">
+              {form.itens.map((row, index) => {
+                const rowSubtotal =
+                  Math.max(0, parseNum(row.valor_unitario)) *
+                  Math.max(0, parseNum(row.quantidade));
+
+                return (
+                  <div
+                    key={index}
+                    className="grid grid-cols-12 gap-2 items-center p-3 rounded-xl bg-[#faf6f1] border border-[#efe5da]"
+                  >
+                    {/* Seletor de sabor */}
+                    <div className="col-span-12 sm:col-span-5">
+                      <label className="sm:hidden block text-[11px] font-bold text-[#8c766d] mb-1">
+                        Sabor / Receita
+                      </label>
+                      <select
+                        required
+                        value={row.receita_id}
+                        onChange={(e) =>
+                          handleItemRecipeChange(index, e.target.value)
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-[#e2d6c8] bg-white text-sm text-[#2b1b17] focus:outline-none focus:border-brand"
+                      >
+                        <option value="">Selecione um sabor...</option>
+                        {receitas.map((r) => {
+                          const st = stockByRecipe.get(r.id);
+                          const saldoTxt =
+                            st && st.produzido > 0
+                              ? ` (Saldo: ${formatNumber(st.disponivel)})`
+                              : '';
+                          return (
+                            <option key={r.id} value={r.id}>
+                              {r.nome} — {formatCurrency(r.preco_sugerido_venda)}
+                              {saldoTxt}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+
+                    {/* Valor Unitário */}
+                    <div className="col-span-5 sm:col-span-2">
+                      <label className="sm:hidden block text-[11px] font-bold text-[#8c766d] mb-1">
+                        Valor Unit. (R$)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        required
+                        value={row.valor_unitario}
+                        onChange={(e) =>
+                          updateItemField(
+                            index,
+                            'valor_unitario',
+                            e.target.value
+                          )
+                        }
+                        placeholder="0.00"
+                        className="w-full px-2.5 py-2 rounded-lg border border-[#e2d6c8] bg-white text-sm text-[#2b1b17] focus:outline-none focus:border-brand"
+                      />
+                    </div>
+
+                    {/* Quantidade */}
+                    <div className="col-span-4 sm:col-span-2">
+                      <label className="sm:hidden block text-[11px] font-bold text-[#8c766d] mb-1">
+                        Qtd.
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0.01"
+                        required
+                        value={row.quantidade}
+                        onChange={(e) =>
+                          updateItemField(index, 'quantidade', e.target.value)
+                        }
+                        placeholder="1"
+                        className="w-full px-2.5 py-2 rounded-lg border border-[#e2d6c8] bg-white text-sm text-[#2b1b17] focus:outline-none focus:border-brand"
+                      />
+                    </div>
+
+                    {/* Subtotal da linha */}
+                    <div className="col-span-2 sm:col-span-2 text-right">
+                      <label className="sm:hidden block text-[11px] font-bold text-[#8c766d] mb-1">
+                        Subtotal
+                      </label>
+                      <span className="text-sm font-extrabold text-[#2b1b17]">
+                        {formatCurrency(rowSubtotal)}
+                      </span>
+                    </div>
+
+                    {/* Botão remover */}
+                    <div className="col-span-1 text-right">
+                      {form.itens.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => removeItemRow(index)}
+                          className="p-1.5 rounded-lg text-[#8c766d] hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                          title="Remover sabor"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Avisos de saldo por sabor */}
+          {stockWarnings.length > 0 && (
+            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+              <div className="space-y-0.5">
+                <p className="font-bold">
+                  Atenção ao saldo disponível produzido:
+                </p>
+                {stockWarnings.map((w) => (
+                  <p key={w.nome}>
+                    • <strong>{w.nome}</strong>: pedido de{' '}
+                    {formatNumber(w.pedido)} un (saldo disponível:{' '}
+                    {formatNumber(w.disponivel)} un)
+                  </p>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Campo de Desconto */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-[#fcfaf7] border border-[#eae0d5]">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-xl bg-brand-soft text-brand">
+                <Tag className="w-4 h-4" />
+              </div>
+              <div>
+                <label
+                  htmlFor="venda-desconto"
+                  className="block text-sm font-bold text-[#2b1b17]"
+                >
+                  Desconto no Pedido (R$)
+                </label>
+                <p className="text-xs text-[#8c766d]">
+                  Opcional — abatido do total final e do lançamento no caixa.
+                </p>
+              </div>
+            </div>
+            <div className="w-full sm:w-40">
+              <input
+                id="venda-desconto"
+                type="number"
+                step="0.01"
+                min="0"
+                value={form.desconto}
+                onChange={(e) => setForm({ ...form, desconto: e.target.value })}
+                placeholder="0.00"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm font-bold text-right"
+              />
+            </div>
+          </div>
+
+          {/* Resumo ao vivo da venda */}
+          <div className="p-4 rounded-2xl brand-hero-gradient text-white grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
               <p className="text-[11px] text-white/80 font-semibold">
-                Custo Estimado
+                Subtotal ({formatNumber(liveOrder.totalUnidades)} un)
               </p>
               <p className="text-base font-extrabold mt-0.5">
-                {formatCurrency(liveCalc.custoTotal)}
+                {formatCurrency(liveOrder.subtotal)}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-white/80 font-semibold">
+                Desconto Aplicado
+              </p>
+              <p className="text-base font-extrabold text-rose-200 mt-0.5">
+                - {formatCurrency(liveOrder.desconto)}
               </p>
             </div>
             <div>
               <p className="text-[11px] text-amber-300 font-semibold">
-                Total da Venda
+                Total Final
               </p>
-              <p className="text-base font-extrabold text-amber-300 mt-0.5">
-                {formatCurrency(liveCalc.total)}
+              <p className="text-lg font-extrabold text-amber-300 mt-0.5">
+                {formatCurrency(liveOrder.totalFinal)}
               </p>
             </div>
             <div>
               <p className="text-[11px] text-emerald-300 font-semibold">
-                Lucro ({formatPercent(liveCalc.margem)})
+                Lucro Est. ({formatPercent(liveOrder.margem)})
               </p>
               <p
                 className={`text-base font-extrabold mt-0.5 ${
-                  liveCalc.lucro >= 0 ? 'text-emerald-300' : 'text-red-300'
+                  liveOrder.lucro >= 0 ? 'text-emerald-300' : 'text-red-300'
                 }`}
               >
-                {formatCurrency(liveCalc.lucro)}
+                {formatCurrency(liveOrder.lucro)}
               </p>
             </div>
           </div>
@@ -1112,7 +1479,7 @@ export default function VendasPage() {
                 ? 'Salvando...'
                 : editing
                 ? 'Salvar Alterações'
-                : 'Registrar Venda'}
+                : 'Confirmar Venda'}
             </button>
           </div>
         </form>
