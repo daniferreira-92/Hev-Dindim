@@ -1,0 +1,857 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  PieChart,
+  Pie,
+  Cell,
+} from 'recharts';
+import {
+  TrendingUp,
+  CircleDollarSign,
+  Factory,
+  Receipt,
+  Package,
+  BookOpenCheck,
+  Wallet,
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  Sparkles,
+} from 'lucide-react';
+import { createClient } from '@/utils/supabase/client';
+import type {
+  CustoFixo,
+  Financeiro,
+  Insumo,
+  Producao,
+  ReceitaComCusto,
+} from '@/types/database';
+import {
+  formatCurrency,
+  formatDate,
+  formatMonthLabel,
+  formatNumber,
+  formatPercent,
+} from '@/utils/format';
+import { FeedbackBanner, LoadingState } from '@/components/Feedback';
+
+type PeriodFilter = '30d' | '90d' | 'mes' | 'todos';
+
+const PIE_COLORS = ['#059669', '#dc2626'];
+
+export default function DashboardPage() {
+  const [period, setPeriod] = useState<PeriodFilter>('todos');
+  const [insumos, setInsumos] = useState<Insumo[]>([]);
+  const [receitas, setReceitas] = useState<ReceitaComCusto[]>([]);
+  const [producoes, setProducoes] = useState<Producao[]>([]);
+  const [custosFixos, setCustosFixos] = useState<CustoFixo[]>([]);
+  const [financeiro, setFinanceiro] = useState<Financeiro[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function fetchDashboard() {
+      try {
+        const supabase = createClient();
+        const [insRes, recRes, prodRes, fixRes, finRes] = await Promise.all([
+          supabase.from('insumos').select('*'),
+          supabase.from('vw_receitas_custos').select('*'),
+          supabase
+            .from('producao')
+            .select('*, receitas(id, nome, unidade_rendimento)')
+            .order('data_producao', { ascending: false }),
+          supabase.from('custos_fixos').select('*'),
+          supabase
+            .from('financeiro')
+            .select('*')
+            .order('data_lancamento', { ascending: false }),
+        ]);
+
+        if (insRes.error) throw insRes.error;
+        if (recRes.error) throw recRes.error;
+        if (prodRes.error) throw prodRes.error;
+        if (fixRes.error) throw fixRes.error;
+        if (finRes.error) throw finRes.error;
+
+        if (!cancelled) {
+          setInsumos((insRes.data as Insumo[]) ?? []);
+          setReceitas((recRes.data as ReceitaComCusto[]) ?? []);
+          setProducoes((prodRes.data as Producao[]) ?? []);
+          setCustosFixos((fixRes.data as CustoFixo[]) ?? []);
+          setFinanceiro((finRes.data as Financeiro[]) ?? []);
+          setError(null);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? `Não foi possível carregar o painel: ${err.message}`
+              : 'Erro ao carregar dados do painel.'
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    fetchDashboard();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const cutoffDate = useMemo(() => {
+    if (period === 'todos') return null;
+    const now = new Date();
+    if (period === 'mes') {
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
+        2,
+        '0'
+      )}-01`;
+    }
+    const days = period === '30d' ? 30 : 90;
+    const past = new Date(now);
+    past.setDate(now.getDate() - days);
+    return `${past.getFullYear()}-${String(past.getMonth() + 1).padStart(
+      2,
+      '0'
+    )}-${String(past.getDate()).padStart(2, '0')}`;
+  }, [period]);
+
+  const producoesFiltradas = useMemo(() => {
+    return producoes.filter((p) => {
+      if (p.status === 'cancelado') return false;
+      if (!cutoffDate) return true;
+      return p.data_producao >= cutoffDate;
+    });
+  }, [producoes, cutoffDate]);
+
+  const financeiroFiltrado = useMemo(() => {
+    return financeiro.filter((f) => {
+      if (f.status === 'cancelado') return false;
+      if (!cutoffDate) return true;
+      return f.data_lancamento >= cutoffDate;
+    });
+  }, [financeiro, cutoffDate]);
+
+  const kpis = useMemo(() => {
+    const faturamentoLotes = producoesFiltradas.reduce(
+      (sum, p) => sum + Number(p.faturamento),
+      0
+    );
+    const lucroLotes = producoesFiltradas.reduce(
+      (sum, p) => sum + Number(p.lucro),
+      0
+    );
+    const unidadesProduzidas = producoesFiltradas.reduce(
+      (sum, p) => sum + Number(p.quantidade_real),
+      0
+    );
+    const margemMediaLotes =
+      faturamentoLotes > 0 ? (lucroLotes / faturamentoLotes) * 100 : 0;
+
+    const custosFixosMensais = custosFixos
+      .filter((c) => c.ativo)
+      .reduce((sum, c) => sum + Number(c.valor_mensal), 0);
+
+    const entradasCaixa = financeiroFiltrado
+      .filter((f) => f.tipo === 'receita')
+      .reduce((sum, f) => sum + Number(f.valor), 0);
+
+    const saidasCaixa = financeiroFiltrado
+      .filter((f) => f.tipo === 'despesa')
+      .reduce((sum, f) => sum + Number(f.valor), 0);
+
+    return {
+      faturamentoLotes,
+      lucroLotes,
+      unidadesProduzidas,
+      margemMediaLotes,
+      custosFixosMensais,
+      entradasCaixa,
+      saidasCaixa,
+      saldoCaixa: entradasCaixa - saidasCaixa,
+    };
+  }, [producoesFiltradas, custosFixos, financeiroFiltrado]);
+
+  // Gráfico 1: Faturamento vs Lucro (por mês, ou por lote se tudo no mesmo mês)
+  const revenueChartData = useMemo(() => {
+    if (producoesFiltradas.length === 0) return [];
+    const distinctMonths = new Set(
+      producoesFiltradas.map((p) => p.data_producao.slice(0, 7))
+    );
+
+    if (distinctMonths.size <= 1) {
+      return [...producoesFiltradas]
+        .reverse()
+        .slice(-8)
+        .map((p) => ({
+          label: p.lote.replace(/^LOTE-/i, ''),
+          Faturamento: Number(p.faturamento),
+          Lucro: Number(p.lucro),
+        }));
+    }
+
+    const byMonth = new Map<string, { Faturamento: number; Lucro: number }>();
+    for (const p of producoesFiltradas) {
+      const key = p.data_producao.slice(0, 7);
+      const curr = byMonth.get(key) ?? { Faturamento: 0, Lucro: 0 };
+      curr.Faturamento += Number(p.faturamento);
+      curr.Lucro += Number(p.lucro);
+      byMonth.set(key, curr);
+    }
+
+    return Array.from(byMonth.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([monthKey, vals]) => ({
+        label: formatMonthLabel(monthKey),
+        Faturamento: Number(vals.Faturamento.toFixed(2)),
+        Lucro: Number(vals.Lucro.toFixed(2)),
+      }));
+  }, [producoesFiltradas]);
+
+  // Gráfico 2: Receitas mais rentáveis (por lucro acumulado nos lotes ou preço sugerido)
+  const topRecipesData = useMemo(() => {
+    if (producoesFiltradas.length > 0) {
+      const byRecipe = new Map<string, { nome: string; Lucro: number }>();
+      for (const p of producoesFiltradas) {
+        const nome = p.receitas?.nome ?? 'Receita';
+        const curr = byRecipe.get(p.receita_id) ?? { nome, Lucro: 0 };
+        curr.Lucro += Number(p.lucro);
+        byRecipe.set(p.receita_id, curr);
+      }
+      return Array.from(byRecipe.values())
+        .sort((a, b) => b.Lucro - a.Lucro)
+        .slice(0, 5)
+        .map((r) => ({
+          nome: r.nome.length > 18 ? `${r.nome.slice(0, 18)}…` : r.nome,
+          Lucro: Number(r.Lucro.toFixed(2)),
+        }));
+    }
+
+    return [...receitas]
+      .sort(
+        (a, b) =>
+          Number(b.preco_sugerido_venda) -
+          Number(b.custo_unitario) -
+          (Number(a.preco_sugerido_venda) - Number(a.custo_unitario))
+      )
+      .slice(0, 5)
+      .map((r) => ({
+        nome: r.nome.length > 18 ? `${r.nome.slice(0, 18)}…` : r.nome,
+        Lucro: Number(
+          (Number(r.preco_sugerido_venda) - Number(r.custo_unitario)).toFixed(2)
+        ),
+      }));
+  }, [producoesFiltradas, receitas]);
+
+  // Gráfico 3: Entradas vs Saídas (Financeiro)
+  const cashflowPieData = useMemo(() => {
+    if (kpis.entradasCaixa === 0 && kpis.saidasCaixa === 0) return [];
+    return [
+      { name: 'Entradas', value: Number(kpis.entradasCaixa.toFixed(2)) },
+      { name: 'Saídas', value: Number(kpis.saidasCaixa.toFixed(2)) },
+    ];
+  }, [kpis.entradasCaixa, kpis.saidasCaixa]);
+
+  const lowStockInsumos = useMemo(
+    () =>
+      insumos.filter(
+        (i) => i.estoque_minimo > 0 && i.estoque_atual <= i.estoque_minimo
+      ),
+    [insumos]
+  );
+
+  const showOnboarding =
+    insumos.length === 0 || receitas.length === 0 || producoes.length === 0;
+
+  return (
+    <div className="space-y-6">
+      {/* Header + Filtro de Período */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#2b1b17]">
+            Dashboard Tabela Dindin
+          </h1>
+          <p className="text-sm text-[#6e5a53] mt-1">
+            Visão completa da sua produção, margens de lucro e fluxo de caixa.
+          </p>
+        </div>
+
+        <div className="inline-flex p-1 rounded-2xl bg-white border border-[#eae0d5] shadow-xs self-start sm:self-auto">
+          {(
+            [
+              { id: 'mes', label: 'Este mês' },
+              { id: '30d', label: '30 dias' },
+              { id: '90d', label: '90 dias' },
+              { id: 'todos', label: 'Tudo' },
+            ] as { id: PeriodFilter; label: string }[]
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setPeriod(opt.id)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                period === opt.id
+                  ? 'bg-[#c23b5a] text-white shadow-xs'
+                  : 'text-[#6e5a53] hover:text-[#2b1b17]'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {error && (
+        <FeedbackBanner
+          type="error"
+          message={error}
+          onDismiss={() => setError(null)}
+        />
+      )}
+
+      {loading ? (
+        <LoadingState message="Preparando seu painel financeiro..." />
+      ) : (
+        <>
+          {/* Guia de Primeiros Passos (aparece até o dono completar o primeiro ciclo) */}
+          {showOnboarding && (
+            <div className="bg-gradient-to-br from-[#3a1d24] via-[#592332] to-[#9c2f4b] rounded-3xl p-6 text-white shadow-lg">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-rose-200 mb-2">
+                <Sparkles className="w-4 h-4" />
+                Primeiros passos no Tabela Dindin
+              </div>
+              <h2 className="text-xl font-extrabold">
+                Configure seu negócio em 3 passos simples
+              </h2>
+              <p className="text-sm text-rose-100/85 mt-1">
+                Siga a ordem abaixo para substituir sua planilha de Excel com
+                cálculos automáticos:
+              </p>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-5">
+                {[
+                  {
+                    step: 1,
+                    done: insumos.length > 0,
+                    title: 'Cadastrar Insumos',
+                    desc: 'Informe preço e peso das embalagens.',
+                    href: '/insumos',
+                    icon: Package,
+                  },
+                  {
+                    step: 2,
+                    done: receitas.length > 0,
+                    title: 'Criar Receitas',
+                    desc: 'Monte a ficha técnica e veja o preço ideal.',
+                    href: '/receitas',
+                    icon: BookOpenCheck,
+                  },
+                  {
+                    step: 3,
+                    done: producoes.length > 0,
+                    title: 'Registrar 1º Lote',
+                    desc: 'Acompanhe faturamento e lucro real.',
+                    href: '/producao',
+                    icon: Factory,
+                  },
+                ].map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <Link
+                      key={item.step}
+                      href={item.href}
+                      className={`p-4 rounded-2xl border transition-all flex items-start justify-between gap-3 ${
+                        item.done
+                          ? 'bg-white/15 border-emerald-300/40'
+                          : 'bg-white/10 hover:bg-white/15 border-white/15'
+                      }`}
+                    >
+                      <div className="flex items-start gap-3">
+                        <div
+                          className={`p-2 rounded-xl shrink-0 ${
+                            item.done
+                              ? 'bg-emerald-500/25 text-emerald-200'
+                              : 'bg-white/15 text-white'
+                          }`}
+                        >
+                          {item.done ? (
+                            <CheckCircle2 className="w-5 h-5" />
+                          ) : (
+                            <Icon className="w-5 h-5" />
+                          )}
+                        </div>
+                        <div>
+                          <p className="text-sm font-bold">
+                            {item.step}. {item.title}
+                          </p>
+                          <p className="text-xs text-rose-100/80 mt-0.5">
+                            {item.done ? 'Concluído!' : item.desc}
+                          </p>
+                        </div>
+                      </div>
+                      <ArrowRight className="w-4 h-4 text-rose-200 shrink-0 mt-1" />
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* KPIs Principais */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#8c766d]">
+                  Faturamento (Lotes)
+                </span>
+                <div className="p-2 rounded-xl bg-[#fdf0f3] text-[#c23b5a]">
+                  <CircleDollarSign className="w-5 h-5" />
+                </div>
+              </div>
+              <p className="text-2xl font-extrabold text-[#2b1b17] mt-3">
+                {formatCurrency(kpis.faturamentoLotes)}
+              </p>
+              <p className="text-xs text-[#8c766d] mt-1">
+                {formatNumber(kpis.unidadesProduzidas)} unidades produzidas
+              </p>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#8c766d]">
+                  Lucro dos Lotes
+                </span>
+                <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
+                  <TrendingUp className="w-5 h-5" />
+                </div>
+              </div>
+              <p
+                className={`text-2xl font-extrabold mt-3 ${
+                  kpis.lucroLotes >= 0 ? 'text-emerald-600' : 'text-red-600'
+                }`}
+              >
+                {formatCurrency(kpis.lucroLotes)}
+              </p>
+              <p className="text-xs text-[#8c766d] mt-1">
+                Margem média: {formatPercent(kpis.margemMediaLotes)}
+              </p>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#8c766d]">
+                  Saldo no Caixa
+                </span>
+                <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
+                  <Wallet className="w-5 h-5" />
+                </div>
+              </div>
+              <p
+                className={`text-2xl font-extrabold mt-3 ${
+                  kpis.saldoCaixa >= 0 ? 'text-[#2b1b17]' : 'text-red-600'
+                }`}
+              >
+                {formatCurrency(kpis.saldoCaixa)}
+              </p>
+              <p className="text-xs text-[#8c766d] mt-1">
+                Entradas {formatCurrency(kpis.entradasCaixa)} • Saídas{' '}
+                {formatCurrency(kpis.saidasCaixa)}
+              </p>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#8c766d]">
+                  Custos Fixos / Mês
+                </span>
+                <div className="p-2 rounded-xl bg-amber-50 text-amber-600">
+                  <Receipt className="w-5 h-5" />
+                </div>
+              </div>
+              <p className="text-2xl font-extrabold text-[#2b1b17] mt-3">
+                {formatCurrency(kpis.custosFixosMensais)}
+              </p>
+              <p className="text-xs text-[#8c766d] mt-1">
+                {custosFixos.filter((c) => c.ativo).length} conta(s) fixa(s)
+                ativa(s)
+              </p>
+            </div>
+          </div>
+
+          {/* Gráficos Recharts */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            {/* Gráfico 1: Faturamento x Lucro */}
+            <div className="lg:col-span-2 bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <h3 className="text-base font-extrabold text-[#2b1b17]">
+                    Faturamento vs. Lucro
+                  </h3>
+                  <p className="text-xs text-[#8c766d]">
+                    Desempenho dos lotes produzidos no período
+                  </p>
+                </div>
+                <Link
+                  href="/producao"
+                  className="text-xs font-bold text-[#c23b5a] hover:underline"
+                >
+                  Ver lotes
+                </Link>
+              </div>
+
+              {revenueChartData.length === 0 ? (
+                <div className="h-64 flex flex-col items-center justify-center text-center text-sm text-[#8c766d] bg-[#faf6f1] rounded-xl border border-dashed border-[#e2d6c8] p-6">
+                  <Factory className="w-8 h-8 text-[#c23b5a]/50 mb-2" />
+                  <p className="font-semibold text-[#54413b]">
+                    Sem lotes produzidos neste período
+                  </p>
+                  <p className="text-xs mt-1">
+                    Registre uma produção para visualizar o gráfico de
+                    faturamento e lucro.
+                  </p>
+                </div>
+              ) : (
+                <div className="h-64 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={revenueChartData}
+                      margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                    >
+                      <CartesianGrid
+                        strokeDasharray="3 3"
+                        stroke="#f0e7dd"
+                        vertical={false}
+                      />
+                      <XAxis
+                        dataKey="label"
+                        tick={{ fontSize: 12, fill: '#6e5a53' }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tick={{ fontSize: 12, fill: '#6e5a53' }}
+                        axisLine={false}
+                        tickLine={false}
+                        tickFormatter={(val) => `R$${val}`}
+                      />
+                      <Tooltip
+                        formatter={(value) =>
+                          formatCurrency(Number(value ?? 0))
+                        }
+                        contentStyle={{
+                          borderRadius: '12px',
+                          border: '1px solid #e8ddd1',
+                          boxShadow: '0 10px 25px rgba(43,27,23,0.08)',
+                        }}
+                      />
+                      <Legend wrapperStyle={{ fontSize: '12px' }} />
+                      <Bar
+                        dataKey="Faturamento"
+                        fill="#c23b5a"
+                        radius={[8, 8, 0, 0]}
+                        maxBarSize={42}
+                      />
+                      <Bar
+                        dataKey="Lucro"
+                        fill="#059669"
+                        radius={[8, 8, 0, 0]}
+                        maxBarSize={42}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </div>
+
+            {/* Gráfico 2: Fluxo de Caixa */}
+            <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs flex flex-col">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <h3 className="text-base font-extrabold text-[#2b1b17]">
+                    Entradas vs. Saídas
+                  </h3>
+                  <p className="text-xs text-[#8c766d]">
+                    Distribuição do fluxo de caixa
+                  </p>
+                </div>
+                <Link
+                  href="/financeiro"
+                  className="text-xs font-bold text-[#c23b5a] hover:underline"
+                >
+                  Detalhes
+                </Link>
+              </div>
+
+              {cashflowPieData.length === 0 ? (
+                <div className="flex-1 min-h-64 flex flex-col items-center justify-center text-center text-sm text-[#8c766d] bg-[#faf6f1] rounded-xl border border-dashed border-[#e2d6c8] p-6">
+                  <Wallet className="w-8 h-8 text-[#c23b5a]/50 mb-2" />
+                  <p className="font-semibold text-[#54413b]">
+                    Sem movimentações no caixa
+                  </p>
+                  <p className="text-xs mt-1">
+                    Os lançamentos financeiros aparecerão aqui.
+                  </p>
+                </div>
+              ) : (
+                <div className="h-64 w-full flex flex-col">
+                  <div className="flex-1 min-h-0">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={cashflowPieData}
+                          dataKey="value"
+                          nameKey="name"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={52}
+                          outerRadius={80}
+                          paddingAngle={4}
+                        >
+                          {cashflowPieData.map((entry, idx) => (
+                            <Cell
+                              key={entry.name}
+                              fill={PIE_COLORS[idx % PIE_COLORS.length]}
+                            />
+                          ))}
+                        </Pie>
+                        <Tooltip
+                          formatter={(value) =>
+                            formatCurrency(Number(value ?? 0))
+                          }
+                          contentStyle={{
+                            borderRadius: '12px',
+                            border: '1px solid #e8ddd1',
+                          }}
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#f3ebe2] text-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 shrink-0" />
+                      <div>
+                        <p className="text-[#8c766d]">Entradas</p>
+                        <p className="font-bold text-[#2b1b17]">
+                          {formatCurrency(kpis.entradasCaixa)}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-red-600 shrink-0" />
+                      <div>
+                        <p className="text-[#8c766d]">Saídas</p>
+                        <p className="font-bold text-[#2b1b17]">
+                          {formatCurrency(kpis.saidasCaixa)}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Linha inferior: Top Receitas + Últimos Lotes + Alertas */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            {/* Top Receitas */}
+            <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <h3 className="text-base font-extrabold text-[#2b1b17]">
+                    Receitas Mais Lucrativas
+                  </h3>
+                  <p className="text-xs text-[#8c766d]">
+                    {producoesFiltradas.length > 0
+                      ? 'Lucro acumulado nos lotes'
+                      : 'Lucro unitário estimado na ficha'}
+                  </p>
+                </div>
+                <Link
+                  href="/receitas"
+                  className="text-xs font-bold text-[#c23b5a] hover:underline"
+                >
+                  Receitas
+                </Link>
+              </div>
+
+              {topRecipesData.length === 0 ? (
+                <div className="h-56 flex flex-col items-center justify-center text-center text-xs text-[#8c766d] bg-[#faf6f1] rounded-xl border border-dashed border-[#e2d6c8] p-4">
+                  Cadastre suas receitas para comparar a lucratividade de cada
+                  sabor.
+                </div>
+              ) : (
+                <div className="h-56 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={topRecipesData}
+                      layout="vertical"
+                      margin={{ top: 4, right: 16, left: 0, bottom: 4 }}
+                    >
+                      <CartesianGrid
+                        strokeDasharray="3 3"
+                        stroke="#f0e7dd"
+                        horizontal={false}
+                      />
+                      <XAxis
+                        type="number"
+                        tick={{ fontSize: 11, fill: '#6e5a53' }}
+                        axisLine={false}
+                        tickLine={false}
+                        tickFormatter={(val) => `R$${val}`}
+                      />
+                      <YAxis
+                        type="category"
+                        dataKey="nome"
+                        width={110}
+                        tick={{ fontSize: 11, fill: '#2b1b17' }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <Tooltip
+                        formatter={(value) =>
+                          formatCurrency(Number(value ?? 0))
+                        }
+                        contentStyle={{
+                          borderRadius: '12px',
+                          border: '1px solid #e8ddd1',
+                        }}
+                      />
+                      <Bar
+                        dataKey="Lucro"
+                        fill="#d97706"
+                        radius={[0, 8, 8, 0]}
+                        barSize={20}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </div>
+
+            {/* Últimos Lotes + Alertas de Estoque */}
+            <div className="lg:col-span-2 space-y-5">
+              {lowStockInsumos.length > 0 && (
+                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4">
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <div className="flex items-center gap-2 text-amber-800 font-bold text-sm">
+                      <AlertTriangle className="w-4 h-4" />
+                      <span>
+                        Atenção: {lowStockInsumos.length} insumo(s) com estoque
+                        baixo
+                      </span>
+                    </div>
+                    <Link
+                      href="/insumos"
+                      className="text-xs font-bold text-amber-900 underline"
+                    >
+                      Ver estoque
+                    </Link>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {lowStockInsumos.slice(0, 6).map((ins) => (
+                      <span
+                        key={ins.id}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-xs font-semibold text-amber-900"
+                      >
+                        {ins.nome}: {formatNumber(ins.estoque_atual)}{' '}
+                        {ins.unidade}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs">
+                <div className="flex items-center justify-between mb-4">
+                  <div>
+                    <h3 className="text-base font-extrabold text-[#2b1b17]">
+                      Últimos Lotes Produzidos
+                    </h3>
+                    <p className="text-xs text-[#8c766d]">
+                      Resumo rápido da sua produção recente
+                    </p>
+                  </div>
+                  <Link
+                    href="/producao"
+                    className="inline-flex items-center gap-1 text-xs font-bold text-[#c23b5a] hover:underline"
+                  >
+                    <span>Ver todos</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+
+                {producoesFiltradas.length === 0 ? (
+                  <p className="text-sm text-[#8c766d] py-6 text-center bg-[#faf6f1] rounded-xl border border-dashed border-[#e2d6c8]">
+                    Nenhum lote registrado neste período.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-sm">
+                      <thead>
+                        <tr className="border-b border-[#f0e7dd] text-[11px] font-bold uppercase tracking-wider text-[#8c766d]">
+                          <th className="py-2.5 pr-3">Data</th>
+                          <th className="py-2.5 px-3">Receita / Lote</th>
+                          <th className="py-2.5 px-3">Qtd.</th>
+                          <th className="py-2.5 px-3 text-right">Faturamento</th>
+                          <th className="py-2.5 pl-3 text-right">Lucro</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#f4ece3]">
+                        {producoesFiltradas.slice(0, 5).map((lote) => (
+                          <tr key={lote.id} className="hover:bg-[#fdfaf6]">
+                            <td className="py-3 pr-3 text-xs font-semibold text-[#6e5a53]">
+                              {formatDate(lote.data_producao)}
+                            </td>
+                            <td className="py-3 px-3">
+                              <p className="font-bold text-[#2b1b17]">
+                                {lote.receitas?.nome ?? 'Receita'}
+                              </p>
+                              <p className="text-[11px] font-mono text-[#8c766d]">
+                                {lote.lote}
+                              </p>
+                            </td>
+                            <td className="py-3 px-3 text-xs font-semibold text-[#54413b]">
+                              {formatNumber(lote.quantidade_real)}{' '}
+                              {lote.receitas?.unidade_rendimento ?? 'un'}
+                            </td>
+                            <td className="py-3 px-3 text-right font-semibold text-[#2b1b17]">
+                              {formatCurrency(lote.faturamento)}
+                            </td>
+                            <td
+                              className={`py-3 pl-3 text-right font-extrabold ${
+                                Number(lote.lucro) >= 0
+                                  ? 'text-emerald-600'
+                                  : 'text-red-600'
+                              }`}
+                            >
+                              {formatCurrency(lote.lucro)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
