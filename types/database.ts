@@ -1,0 +1,105 @@
+export type UnidadeInsumo = 'kg' | 'g' | 'l' | 'ml' | 'un';
+
+export type StatusProducao = 'planejado' | 'em_producao' | 'concluido' | 'cancelado';
+
+export type TipoFinanceiro = 'receita' | 'despesa';
+
+export type StatusFinanceiro = 'pago' | 'pendente' | 'cancelado';
+
+export interface Insumo {
+  id: string;
+  user_id: string;
+  nome: string;
+  unidade: UnidadeInsumo;
+  conteudo_embalagem: number;
+  preco_embalagem: number;
+  custo_unitario: number;
+  marca: string | null;
+  fornecedor: string | null;
+  estoque_atual: number;
+  estoque_minimo: number;
+  ativo: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Receita {
+  id: string;
+  user_id: string;
+  nome: string;
+  descricao: string | null;
+  categoria: string | null;
+  rendimento: number;
+  unidade_rendimento: string;
+  margem_lucro_desejada: number;
+  ativo: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ReceitaComCusto extends Receita {
+  custo_total: number;
+  custo_unitario: number;
+  preco_sugerido_venda: number;
+}
+
+export interface ReceitaIngrediente {
+  id: string;
+  user_id: string;
+  receita_id: string;
+  insumo_id: string;
+  quantidade_usada: number;
+  observacao: string | null;
+  created_at: string;
+  updated_at: string;
+  insumos?: Pick<Insumo, 'id' | 'nome' | 'unidade' | 'custo_unitario'> | null;
+}
+
+export interface Producao {
+  id: string;
+  user_id: string;
+  receita_id: string;
+  data_producao: string;
+  lote: string;
+  quantidade_real: number;
+  custo_total_producao: number;
+  valor_unitario_venda: number;
+  custo_unitario_real: number;
+  faturamento: number;
+  lucro: number;
+  status: StatusProducao;
+  observacoes: string | null;
+  created_at: string;
+  updated_at: string;
+  receitas?: Pick<Receita, 'id' | 'nome' | 'unidade_rendimento'> | null;
+}
+
+export interface CustoFixo {
+  id: string;
+  user_id: string;
+  nome: string;
+  categoria: string;
+  valor_mensal: number;
+  dia_vencimento: number | null;
+  ativo: boolean;
+  observacoes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Financeiro {
+  id: string;
+  user_id: string;
+  data_lancamento: string;
+  tipo: TipoFinanceiro;
+  categoria: string;
+  descricao: string;
+  valor: number;
+  status: StatusFinanceiro;
+  forma_pagamento: string | null;
+  producao_id: string | null;
+  custo_fixo_id: string | null;
+  observacoes: string | null;
+  created_at: string;
+  updated_at: string;
+}

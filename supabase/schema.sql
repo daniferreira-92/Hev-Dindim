@@ -1,0 +1,382 @@
+-- ============================================================================
+-- TABELA DINDIN - Script SQL Completo (Supabase / PostgreSQL)
+-- Fase 1: Tabelas, Relacionamentos, Cálculos Automáticos, Triggers e RLS
+-- ============================================================================
+-- INSTRUÇÕES:
+-- 1. Acesse o painel do seu projeto no Supabase (https://supabase.com/dashboard)
+-- 2. No menu lateral esquerdo, clique em "SQL Editor"
+-- 3. Clique em "+ New query"
+-- 4. Cole todo este script e clique em "Run" (ou pressione Ctrl + Enter)
+-- ============================================================================
+
+-- Extensão para geração de UUIDs (já habilitada por padrão no Supabase)
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+
+-- ============================================================================
+-- FUNÇÃO AUXILIAR: Atualizar automaticamente a coluna updated_at
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.handle_updated_at()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  NEW.updated_at = NOW();
+  RETURN NEW;
+END;
+$$;
+
+-- ============================================================================
+-- 1. TABELA: insumos
+-- Armazena ingredientes/matérias-primas e calcula automaticamente o custo/un.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.insumos (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL DEFAULT auth.uid() REFERENCES auth.users(id) ON DELETE CASCADE,
+  nome TEXT NOT NULL,
+  unidade TEXT NOT NULL CHECK (unidade IN ('kg', 'g', 'l', 'ml', 'un')),
+  conteudo_embalagem NUMERIC(12, 4) NOT NULL CHECK (conteudo_embalagem > 0),
+  preco_embalagem NUMERIC(12, 2) NOT NULL CHECK (preco_embalagem >= 0),
+  custo_unitario NUMERIC(14, 6) GENERATED ALWAYS AS (
+    ROUND((preco_embalagem / conteudo_embalagem)::NUMERIC, 6)
+  ) STORED,
+  marca TEXT,
+  fornecedor TEXT,
+  estoque_atual NUMERIC(12, 4) NOT NULL DEFAULT 0 CHECK (estoque_atual >= 0),
+  estoque_minimo NUMERIC(12, 4) NOT NULL DEFAULT 0 CHECK (estoque_minimo >= 0),
+  ativo BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_insumos_user_id ON public.insumos(user_id);
+CREATE INDEX IF NOT EXISTS idx_insumos_nome ON public.insumos(user_id, nome);
+
+DROP TRIGGER IF EXISTS set_insumos_updated_at ON public.insumos;
+CREATE TRIGGER set_insumos_updated_at
+  BEFORE UPDATE ON public.insumos
+  FOR EACH ROW
+  EXECUTE FUNCTION public.handle_updated_at();
+
+-- ============================================================================
+-- 2. TABELA: receitas
+-- Armazena as receitas, rendimento esperado e margem de lucro desejada (%).
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.receitas (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL DEFAULT auth.uid() REFERENCES auth.users(id) ON DELETE CASCADE,
+  nome TEXT NOT NULL,
+  descricao TEXT,
+  categoria TEXT DEFAULT 'Tradicional',
+  rendimento NUMERIC(10, 2) NOT NULL CHECK (rendimento > 0),
+  unidade_rendimento TEXT NOT NULL DEFAULT 'un',
+  margem_lucro_desejada NUMERIC(6, 2) NOT NULL DEFAULT 100.00 CHECK (margem_lucro_desejada >= 0),
+  ativo BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_receitas_user_id ON public.receitas(user_id);
+
+DROP TRIGGER IF EXISTS set_receitas_updated_at ON public.receitas;
+CREATE TRIGGER set_receitas_updated_at
+  BEFORE UPDATE ON public.receitas
+  FOR EACH ROW
+  EXECUTE FUNCTION public.handle_updated_at();
+
+-- ============================================================================
+-- 3. TABELA: receita_ingredientes
+-- Relacionamento N:N entre receitas e insumos com a quantidade utilizada.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.receita_ingredientes (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL DEFAULT auth.uid() REFERENCES auth.users(id) ON DELETE CASCADE,
+  receita_id UUID NOT NULL REFERENCES public.receitas(id) ON DELETE CASCADE,
+  insumo_id UUID NOT NULL REFERENCES public.insumos(id) ON DELETE RESTRICT,
+  quantidade_usada NUMERIC(12, 4) NOT NULL CHECK (quantidade_usada > 0),
+  observacao TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_receita_insumo UNIQUE (receita_id, insumo_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_receita_ingredientes_user_id ON public.receita_ingredientes(user_id);
+CREATE INDEX IF NOT EXISTS idx_receita_ingredientes_receita_id ON public.receita_ingredientes(receita_id);
+CREATE INDEX IF NOT EXISTS idx_receita_ingredientes_insumo_id ON public.receita_ingredientes(insumo_id);
+
+DROP TRIGGER IF EXISTS set_receita_ingredientes_updated_at ON public.receita_ingredientes;
+CREATE TRIGGER set_receita_ingredientes_updated_at
+  BEFORE UPDATE ON public.receita_ingredientes
+  FOR EACH ROW
+  EXECUTE FUNCTION public.handle_updated_at();
+
+-- ============================================================================
+-- 4. TABELA: producao
+-- Registra cada lote produzido e calcula automaticamente faturamento e lucro.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.producao (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL DEFAULT auth.uid() REFERENCES auth.users(id) ON DELETE CASCADE,
+  receita_id UUID NOT NULL REFERENCES public.receitas(id) ON DELETE RESTRICT,
+  data_producao DATE NOT NULL DEFAULT CURRENT_DATE,
+  lote TEXT NOT NULL,
+  quantidade_real NUMERIC(10, 2) NOT NULL CHECK (quantidade_real > 0),
+  custo_total_producao NUMERIC(12, 2) NOT NULL DEFAULT 0 CHECK (custo_total_producao >= 0),
+  valor_unitario_venda NUMERIC(12, 2) NOT NULL CHECK (valor_unitario_venda >= 0),
+  custo_unitario_real NUMERIC(12, 4) GENERATED ALWAYS AS (
+    ROUND((custo_total_producao / quantidade_real)::NUMERIC, 4)
+  ) STORED,
+  faturamento NUMERIC(12, 2) GENERATED ALWAYS AS (
+    ROUND((quantidade_real * valor_unitario_venda)::NUMERIC, 2)
+  ) STORED,
+  lucro NUMERIC(12, 2) GENERATED ALWAYS AS (
+    ROUND(((quantidade_real * valor_unitario_venda) - custo_total_producao)::NUMERIC, 2)
+  ) STORED,
+  status TEXT NOT NULL DEFAULT 'concluido' CHECK (status IN ('planejado', 'em_producao', 'concluido', 'cancelado')),
+  observacoes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_producao_user_id ON public.producao(user_id);
+CREATE INDEX IF NOT EXISTS idx_producao_receita_id ON public.producao(receita_id);
+CREATE INDEX IF NOT EXISTS idx_producao_data ON public.producao(user_id, data_producao DESC);
+
+DROP TRIGGER IF EXISTS set_producao_updated_at ON public.producao;
+CREATE TRIGGER set_producao_updated_at
+  BEFORE UPDATE ON public.producao
+  FOR EACH ROW
+  EXECUTE FUNCTION public.handle_updated_at();
+
+-- ============================================================================
+-- 5. TABELA: custos_fixos
+-- Despesas fixas mensais (energia, gás, aluguel, MEI, internet, etc.).
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.custos_fixos (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL DEFAULT auth.uid() REFERENCES auth.users(id) ON DELETE CASCADE,
+  nome TEXT NOT NULL,
+  categoria TEXT NOT NULL DEFAULT 'Operacional',
+  valor_mensal NUMERIC(12, 2) NOT NULL CHECK (valor_mensal >= 0),
+  dia_vencimento INTEGER CHECK (dia_vencimento BETWEEN 1 AND 31),
+  ativo BOOLEAN NOT NULL DEFAULT TRUE,
+  observacoes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_custos_fixos_user_id ON public.custos_fixos(user_id);
+
+DROP TRIGGER IF EXISTS set_custos_fixos_updated_at ON public.custos_fixos;
+CREATE TRIGGER set_custos_fixos_updated_at
+  BEFORE UPDATE ON public.custos_fixos
+  FOR EACH ROW
+  EXECUTE FUNCTION public.handle_updated_at();
+
+-- ============================================================================
+-- 6. TABELA: financeiro
+-- Fluxo de caixa (entradas e saídas), podendo vincular à produção ou custo fixo.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.financeiro (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL DEFAULT auth.uid() REFERENCES auth.users(id) ON DELETE CASCADE,
+  data_lancamento DATE NOT NULL DEFAULT CURRENT_DATE,
+  tipo TEXT NOT NULL CHECK (tipo IN ('receita', 'despesa')),
+  categoria TEXT NOT NULL,
+  descricao TEXT NOT NULL,
+  valor NUMERIC(12, 2) NOT NULL CHECK (valor > 0),
+  status TEXT NOT NULL DEFAULT 'pago' CHECK (status IN ('pago', 'pendente', 'cancelado')),
+  forma_pagamento TEXT,
+  producao_id UUID REFERENCES public.producao(id) ON DELETE SET NULL,
+  custo_fixo_id UUID REFERENCES public.custos_fixos(id) ON DELETE SET NULL,
+  observacoes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_financeiro_user_id ON public.financeiro(user_id);
+CREATE INDEX IF NOT EXISTS idx_financeiro_data ON public.financeiro(user_id, data_lancamento DESC);
+CREATE INDEX IF NOT EXISTS idx_financeiro_tipo ON public.financeiro(user_id, tipo);
+
+DROP TRIGGER IF EXISTS set_financeiro_updated_at ON public.financeiro;
+CREATE TRIGGER set_financeiro_updated_at
+  BEFORE UPDATE ON public.financeiro
+  FOR EACH ROW
+  EXECUTE FUNCTION public.handle_updated_at();
+
+-- ============================================================================
+-- VIEW: vw_receitas_custos
+-- Calcula automaticamente Custo Total, Custo Unitário e Preço Sugerido de Venda
+-- com base nos insumos cadastrados (respeitando o RLS via security_invoker).
+-- ============================================================================
+CREATE OR REPLACE VIEW public.vw_receitas_custos
+WITH (security_invoker = TRUE) AS
+SELECT
+  r.id,
+  r.user_id,
+  r.nome,
+  r.descricao,
+  r.categoria,
+  r.rendimento,
+  r.unidade_rendimento,
+  r.margem_lucro_desejada,
+  r.ativo,
+  COALESCE(ROUND(SUM(ri.quantidade_usada * i.custo_unitario)::NUMERIC, 2), 0.00) AS custo_total,
+  COALESCE(ROUND((SUM(ri.quantidade_usada * i.custo_unitario) / r.rendimento)::NUMERIC, 4), 0.0000) AS custo_unitario,
+  COALESCE(
+    ROUND(
+      ((SUM(ri.quantidade_usada * i.custo_unitario) / r.rendimento) * (1 + (r.margem_lucro_desejada / 100.0)))::NUMERIC,
+      2
+    ),
+    0.00
+  ) AS preco_sugerido_venda,
+  r.created_at,
+  r.updated_at
+FROM public.receitas r
+LEFT JOIN public.receita_ingredientes ri ON ri.receita_id = r.id
+LEFT JOIN public.insumos i ON i.id = ri.insumo_id
+GROUP BY r.id;
+
+-- ============================================================================
+-- SEGURANÇA: ROW LEVEL SECURITY (RLS)
+-- Garante que cada usuário autenticado acesse apenas seus próprios dados.
+-- ============================================================================
+
+-- Habilitar RLS em todas as tabelas
+ALTER TABLE public.insumos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.receitas ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.receita_ingredientes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.producao ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.custos_fixos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.financeiro ENABLE ROW LEVEL SECURITY;
+
+-- Políticas: insumos
+DROP POLICY IF EXISTS "insumos_select_own" ON public.insumos;
+CREATE POLICY "insumos_select_own" ON public.insumos
+  FOR SELECT TO authenticated
+  USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "insumos_insert_own" ON public.insumos;
+CREATE POLICY "insumos_insert_own" ON public.insumos
+  FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "insumos_update_own" ON public.insumos;
+CREATE POLICY "insumos_update_own" ON public.insumos
+  FOR UPDATE TO authenticated
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "insumos_delete_own" ON public.insumos;
+CREATE POLICY "insumos_delete_own" ON public.insumos
+  FOR DELETE TO authenticated
+  USING (auth.uid() = user_id);
+
+-- Políticas: receitas
+DROP POLICY IF EXISTS "receitas_select_own" ON public.receitas;
+CREATE POLICY "receitas_select_own" ON public.receitas
+  FOR SELECT TO authenticated
+  USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "receitas_insert_own" ON public.receitas;
+CREATE POLICY "receitas_insert_own" ON public.receitas
+  FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "receitas_update_own" ON public.receitas;
+CREATE POLICY "receitas_update_own" ON public.receitas
+  FOR UPDATE TO authenticated
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "receitas_delete_own" ON public.receitas;
+CREATE POLICY "receitas_delete_own" ON public.receitas
+  FOR DELETE TO authenticated
+  USING (auth.uid() = user_id);
+
+-- Políticas: receita_ingredientes
+DROP POLICY IF EXISTS "receita_ingredientes_select_own" ON public.receita_ingredientes;
+CREATE POLICY "receita_ingredientes_select_own" ON public.receita_ingredientes
+  FOR SELECT TO authenticated
+  USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "receita_ingredientes_insert_own" ON public.receita_ingredientes;
+CREATE POLICY "receita_ingredientes_insert_own" ON public.receita_ingredientes
+  FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "receita_ingredientes_update_own" ON public.receita_ingredientes;
+CREATE POLICY "receita_ingredientes_update_own" ON public.receita_ingredientes
+  FOR UPDATE TO authenticated
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "receita_ingredientes_delete_own" ON public.receita_ingredientes;
+CREATE POLICY "receita_ingredientes_delete_own" ON public.receita_ingredientes
+  FOR DELETE TO authenticated
+  USING (auth.uid() = user_id);
+
+-- Políticas: producao
+DROP POLICY IF EXISTS "producao_select_own" ON public.producao;
+CREATE POLICY "producao_select_own" ON public.producao
+  FOR SELECT TO authenticated
+  USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "producao_insert_own" ON public.producao;
+CREATE POLICY "producao_insert_own" ON public.producao
+  FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "producao_update_own" ON public.producao;
+CREATE POLICY "producao_update_own" ON public.producao
+  FOR UPDATE TO authenticated
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "producao_delete_own" ON public.producao;
+CREATE POLICY "producao_delete_own" ON public.producao
+  FOR DELETE TO authenticated
+  USING (auth.uid() = user_id);
+
+-- Políticas: custos_fixos
+DROP POLICY IF EXISTS "custos_fixos_select_own" ON public.custos_fixos;
+CREATE POLICY "custos_fixos_select_own" ON public.custos_fixos
+  FOR SELECT TO authenticated
+  USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "custos_fixos_insert_own" ON public.custos_fixos;
+CREATE POLICY "custos_fixos_insert_own" ON public.custos_fixos
+  FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "custos_fixos_update_own" ON public.custos_fixos;
+CREATE POLICY "custos_fixos_update_own" ON public.custos_fixos
+  FOR UPDATE TO authenticated
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "custos_fixos_delete_own" ON public.custos_fixos;
+CREATE POLICY "custos_fixos_delete_own" ON public.custos_fixos
+  FOR DELETE TO authenticated
+  USING (auth.uid() = user_id);
+
+-- Políticas: financeiro
+DROP POLICY IF EXISTS "financeiro_select_own" ON public.financeiro;
+CREATE POLICY "financeiro_select_own" ON public.financeiro
+  FOR SELECT TO authenticated
+  USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "financeiro_insert_own" ON public.financeiro;
+CREATE POLICY "financeiro_insert_own" ON public.financeiro
+  FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "financeiro_update_own" ON public.financeiro;
+CREATE POLICY "financeiro_update_own" ON public.financeiro
+  FOR UPDATE TO authenticated
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "financeiro_delete_own" ON public.financeiro;
+CREATE POLICY "financeiro_delete_own" ON public.financeiro
+  FOR DELETE TO authenticated
+  USING (auth.uid() = user_id);
