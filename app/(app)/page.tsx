@@ -286,7 +286,7 @@ export default function DashboardPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#2b1b17]">
-            Dashboard {branding.nome_site}
+            Relatório Geral • {branding.nome_site}
           </h1>
           <p className="text-sm text-[#6e5a53] mt-1">
             Visão completa da sua produção, margens de lucro e fluxo de caixa.

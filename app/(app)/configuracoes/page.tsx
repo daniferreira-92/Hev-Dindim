@@ -842,7 +842,7 @@ export default function ConfiguracoesPage() {
 
             <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-brand-soft text-brand ring-1 ring-brand-border text-xs font-bold">
               <LayoutDashboard className="w-4 h-4" />
-              <span>Dashboard (Ativo)</span>
+              <span>Início (Ativo)</span>
             </div>
 
             <button

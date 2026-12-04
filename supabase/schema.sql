@@ -173,8 +173,51 @@ CREATE TRIGGER set_custos_fixos_updated_at
   EXECUTE FUNCTION public.handle_updated_at();
 
 -- ============================================================================
--- 6. TABELA: financeiro
--- Fluxo de caixa (entradas e saídas), podendo vincular à produção ou custo fixo.
+-- 6. TABELA: vendas
+-- Registra vendas individuais/encomendas com cálculo automático de total e lucro.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.vendas (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL DEFAULT auth.uid() REFERENCES auth.users(id) ON DELETE CASCADE,
+  receita_id UUID NOT NULL REFERENCES public.receitas(id) ON DELETE RESTRICT,
+  data_venda DATE NOT NULL DEFAULT CURRENT_DATE,
+  quantidade NUMERIC(10, 2) NOT NULL CHECK (quantidade > 0),
+  valor_unitario NUMERIC(12, 2) NOT NULL CHECK (valor_unitario >= 0),
+  custo_unitario NUMERIC(12, 4) NOT NULL DEFAULT 0 CHECK (custo_unitario >= 0),
+  valor_total NUMERIC(12, 2) GENERATED ALWAYS AS (
+    ROUND((quantidade * valor_unitario)::NUMERIC, 2)
+  ) STORED,
+  lucro_estimado NUMERIC(12, 2) GENERATED ALWAYS AS (
+    ROUND(((quantidade * valor_unitario) - (quantidade * custo_unitario))::NUMERIC, 2)
+  ) STORED,
+  forma_pagamento TEXT NOT NULL DEFAULT 'Pix' CHECK (
+    forma_pagamento IN (
+      'Pix',
+      'Dinheiro',
+      'Cartão de Débito',
+      'Cartão de Crédito',
+      'iFood/Delivery'
+    )
+  ),
+  cliente TEXT,
+  observacoes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_vendas_user_id ON public.vendas(user_id);
+CREATE INDEX IF NOT EXISTS idx_vendas_receita_id ON public.vendas(receita_id);
+CREATE INDEX IF NOT EXISTS idx_vendas_data ON public.vendas(user_id, data_venda DESC);
+
+DROP TRIGGER IF EXISTS set_vendas_updated_at ON public.vendas;
+CREATE TRIGGER set_vendas_updated_at
+  BEFORE UPDATE ON public.vendas
+  FOR EACH ROW
+  EXECUTE FUNCTION public.handle_updated_at();
+
+-- ============================================================================
+-- 7. TABELA: financeiro
+-- Fluxo de caixa (entradas e saídas), podendo vincular à produção, venda ou custo fixo.
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS public.financeiro (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -188,6 +231,7 @@ CREATE TABLE IF NOT EXISTS public.financeiro (
   forma_pagamento TEXT,
   producao_id UUID REFERENCES public.producao(id) ON DELETE SET NULL,
   custo_fixo_id UUID REFERENCES public.custos_fixos(id) ON DELETE SET NULL,
+  venda_id UUID REFERENCES public.vendas(id) ON DELETE CASCADE,
   observacoes TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -196,6 +240,7 @@ CREATE TABLE IF NOT EXISTS public.financeiro (
 CREATE INDEX IF NOT EXISTS idx_financeiro_user_id ON public.financeiro(user_id);
 CREATE INDEX IF NOT EXISTS idx_financeiro_data ON public.financeiro(user_id, data_lancamento DESC);
 CREATE INDEX IF NOT EXISTS idx_financeiro_tipo ON public.financeiro(user_id, tipo);
+CREATE INDEX IF NOT EXISTS idx_financeiro_venda_id ON public.financeiro(venda_id);
 
 DROP TRIGGER IF EXISTS set_financeiro_updated_at ON public.financeiro;
 CREATE TRIGGER set_financeiro_updated_at
@@ -274,6 +319,7 @@ ALTER TABLE public.receitas ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.receita_ingredientes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.producao ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.custos_fixos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.vendas ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.financeiro ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.configuracoes ENABLE ROW LEVEL SECURITY;
 
@@ -384,6 +430,28 @@ CREATE POLICY "custos_fixos_update_own" ON public.custos_fixos
 
 DROP POLICY IF EXISTS "custos_fixos_delete_own" ON public.custos_fixos;
 CREATE POLICY "custos_fixos_delete_own" ON public.custos_fixos
+  FOR DELETE TO authenticated
+  USING (auth.uid() = user_id);
+
+-- Políticas: vendas
+DROP POLICY IF EXISTS "vendas_select_own" ON public.vendas;
+CREATE POLICY "vendas_select_own" ON public.vendas
+  FOR SELECT TO authenticated
+  USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "vendas_insert_own" ON public.vendas;
+CREATE POLICY "vendas_insert_own" ON public.vendas
+  FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "vendas_update_own" ON public.vendas;
+CREATE POLICY "vendas_update_own" ON public.vendas
+  FOR UPDATE TO authenticated
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "vendas_delete_own" ON public.vendas;
+CREATE POLICY "vendas_delete_own" ON public.vendas
   FOR DELETE TO authenticated
   USING (auth.uid() = user_id);
 

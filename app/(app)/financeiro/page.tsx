@@ -30,6 +30,7 @@ import {
 } from '@/components/Feedback';
 
 const CATEGORIAS_RECEITA = [
+  'Venda',
   'Venda de Lote',
   'Venda Avulsa',
   'Encomenda / Eventos',

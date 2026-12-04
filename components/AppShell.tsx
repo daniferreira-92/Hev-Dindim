@@ -8,6 +8,7 @@ import {
   Package,
   BookOpenCheck,
   Factory,
+  ShoppingBag,
   Receipt,
   Wallet,
   Settings,
@@ -21,10 +22,11 @@ import { useBranding } from '@/components/BrandingProvider';
 import { BrandLogo } from '@/components/BrandLogo';
 
 const navItems = [
-  { href: '/', label: 'Dashboard', icon: LayoutDashboard },
+  { href: '/', label: 'Início', icon: LayoutDashboard },
   { href: '/insumos', label: 'Insumos', icon: Package },
   { href: '/receitas', label: 'Receitas', icon: BookOpenCheck },
   { href: '/producao', label: 'Produção / Lotes', icon: Factory },
+  { href: '/vendas', label: 'Vendas', icon: ShoppingBag },
   { href: '/custos-fixos', label: 'Custos Fixos', icon: Receipt },
   { href: '/financeiro', label: 'Financeiro', icon: Wallet },
   { href: '/configuracoes', label: 'Configurações', icon: Settings },

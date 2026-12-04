@@ -6,6 +6,13 @@ export type TipoFinanceiro = 'receita' | 'despesa';
 
 export type StatusFinanceiro = 'pago' | 'pendente' | 'cancelado';
 
+export type FormaPagamentoVenda =
+  | 'Pix'
+  | 'Dinheiro'
+  | 'Cartão de Débito'
+  | 'Cartão de Crédito'
+  | 'iFood/Delivery';
+
 export interface Insumo {
   id: string;
   user_id: string;
@@ -99,9 +106,28 @@ export interface Financeiro {
   forma_pagamento: string | null;
   producao_id: string | null;
   custo_fixo_id: string | null;
+  venda_id?: string | null;
   observacoes: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface Venda {
+  id: string;
+  user_id: string;
+  receita_id: string;
+  data_venda: string;
+  quantidade: number;
+  valor_unitario: number;
+  custo_unitario: number;
+  valor_total: number;
+  lucro_estimado: number;
+  forma_pagamento: FormaPagamentoVenda;
+  cliente: string | null;
+  observacoes: string | null;
+  created_at: string;
+  updated_at: string;
+  receitas?: Pick<Receita, 'id' | 'nome' | 'unidade_rendimento'> | null;
 }
 
 export interface Configuracao {
