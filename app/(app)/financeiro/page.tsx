@@ -332,7 +332,7 @@ export default function FinanceiroPage() {
           <button
             type="button"
             onClick={() => openNewModal('receita')}
-            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#c23b5a] hover:bg-[#a52d49] text-white text-sm font-bold shadow-md shadow-[#c23b5a]/20 transition-all cursor-pointer"
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-bold shadow-md transition-all cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Nova Entrada</span>
@@ -379,7 +379,7 @@ export default function FinanceiroPage() {
         </div>
 
         <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 flex items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-[#fdf0f3] text-[#c23b5a] flex items-center justify-center shrink-0">
+          <div className="w-12 h-12 rounded-2xl bg-brand-soft text-brand flex items-center justify-center shrink-0">
             <Scale className="w-6 h-6" />
           </div>
           <div>
@@ -406,7 +406,7 @@ export default function FinanceiroPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar descrição ou categoria..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-[#c23b5a] text-sm"
+            className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-sm"
           />
         </div>
 
@@ -415,7 +415,7 @@ export default function FinanceiroPage() {
             type="month"
             value={monthFilter}
             onChange={(e) => setMonthFilter(e.target.value)}
-            className="flex-1 px-3.5 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] text-sm text-[#2b1b17] focus:outline-none focus:border-[#c23b5a]"
+            className="flex-1 px-3.5 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] text-sm text-[#2b1b17] focus:outline-none focus:border-brand"
           />
           {monthFilter && (
             <button
@@ -432,7 +432,7 @@ export default function FinanceiroPage() {
         <select
           value={tipoFilter}
           onChange={(e) => setTipoFilter(e.target.value)}
-          className="px-3.5 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] text-sm font-medium text-[#2b1b17] focus:outline-none focus:border-[#c23b5a]"
+          className="px-3.5 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] text-sm font-medium text-[#2b1b17] focus:outline-none focus:border-brand"
         >
           <option value="todos">Entradas e Saídas</option>
           <option value="receita">Somente Entradas</option>
@@ -442,7 +442,7 @@ export default function FinanceiroPage() {
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
-          className="px-3.5 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] text-sm font-medium text-[#2b1b17] focus:outline-none focus:border-[#c23b5a]"
+          className="px-3.5 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] text-sm font-medium text-[#2b1b17] focus:outline-none focus:border-brand"
         >
           <option value="todos">Todos os status</option>
           <option value="pago">Pago / Recebido</option>
@@ -540,7 +540,7 @@ export default function FinanceiroPage() {
                           <button
                             type="button"
                             onClick={() => openEditModal(item)}
-                            className="p-2 rounded-xl text-[#6e5a53] hover:text-[#c23b5a] hover:bg-[#fdf0f3] transition-colors cursor-pointer"
+                            className="p-2 rounded-xl text-[#6e5a53] hover:text-brand hover:bg-brand-soft transition-colors cursor-pointer"
                             title="Editar"
                           >
                             <Pencil className="w-4 h-4" />
@@ -622,7 +622,7 @@ export default function FinanceiroPage() {
                 onChange={(e) =>
                   setForm({ ...form, data_lancamento: e.target.value })
                 }
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-sm"
               />
             </div>
 
@@ -638,7 +638,7 @@ export default function FinanceiroPage() {
                 value={form.valor}
                 onChange={(e) => setForm({ ...form, valor: e.target.value })}
                 placeholder="Ex: 120.00"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-sm"
               />
             </div>
           </div>
@@ -657,7 +657,7 @@ export default function FinanceiroPage() {
                   ? 'Ex: Venda de 25 dindins na feira'
                   : 'Ex: Compra de leite condensado no atacado'
               }
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-[#c23b5a] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-sm"
             />
           </div>
 
@@ -671,7 +671,7 @@ export default function FinanceiroPage() {
                 onChange={(e) =>
                   setForm({ ...form, categoria: e.target.value })
                 }
-                className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-[#c23b5a] text-sm"
+                className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-sm"
               >
                 {categoriasDisponiveis.map((cat) => (
                   <option key={cat} value={cat}>
@@ -690,7 +690,7 @@ export default function FinanceiroPage() {
                 onChange={(e) =>
                   setForm({ ...form, forma_pagamento: e.target.value })
                 }
-                className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-[#c23b5a] text-sm"
+                className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-sm"
               >
                 {FORMAS_PAGAMENTO.map((fp) => (
                   <option key={fp} value={fp}>
@@ -712,7 +712,7 @@ export default function FinanceiroPage() {
                     status: e.target.value as StatusFinanceiro,
                   })
                 }
-                className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-[#c23b5a] text-sm"
+                className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-sm"
               >
                 <option value="pago">
                   {form.tipo === 'receita' ? 'Recebido' : 'Pago'}
@@ -734,7 +734,7 @@ export default function FinanceiroPage() {
                 setForm({ ...form, observacoes: e.target.value })
               }
               placeholder="Alguma anotação extra..."
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-[#c23b5a] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-sm"
             />
           </div>
 
@@ -749,7 +749,7 @@ export default function FinanceiroPage() {
             <button
               type="submit"
               disabled={saving}
-              className="px-6 py-2.5 rounded-xl bg-[#c23b5a] hover:bg-[#a52d49] text-white text-sm font-bold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+              className="px-6 py-2.5 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-bold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
             >
               {saving
                 ? 'Salvando...'

@@ -403,7 +403,7 @@ export default function ReceitasPage() {
         <button
           type="button"
           onClick={openNewModal}
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#c23b5a] hover:bg-[#a52d49] text-white text-sm font-bold shadow-md shadow-[#c23b5a]/20 transition-all cursor-pointer"
+          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-bold shadow-md transition-all cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>Nova Receita</span>
@@ -442,13 +442,13 @@ export default function ReceitasPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar receita por sabor ou descrição..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/20 focus:border-[#c23b5a] text-sm"
+            className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand text-sm"
           />
         </div>
         <select
           value={categoryFilter}
           onChange={(e) => setCategoryFilter(e.target.value)}
-          className="px-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] text-sm font-medium text-[#2b1b17] focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/20 focus:border-[#c23b5a]"
+          className="px-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] text-sm font-medium text-[#2b1b17] focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand"
         >
           <option value="todos">Todas as categorias</option>
           {CATEGORIAS_RECEITA.map((cat) => (
@@ -495,7 +495,7 @@ export default function ReceitasPage() {
                   {/* Topo do Card */}
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#fdf0f3] text-[#c23b5a]">
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-brand-soft text-brand">
                         {receita.categoria ?? 'Tradicional'}
                       </span>
                       <h3 className="text-lg font-extrabold text-[#2b1b17] mt-1.5">
@@ -511,7 +511,7 @@ export default function ReceitasPage() {
                       <button
                         type="button"
                         onClick={() => openEditModal(receita)}
-                        className="p-2 rounded-xl text-[#6e5a53] hover:text-[#c23b5a] hover:bg-[#fdf0f3] transition-colors cursor-pointer"
+                        className="p-2 rounded-xl text-[#6e5a53] hover:text-brand hover:bg-brand-soft transition-colors cursor-pointer"
                         title="Editar receita"
                       >
                         <Pencil className="w-4 h-4" />
@@ -599,7 +599,7 @@ export default function ReceitasPage() {
                           </li>
                         ))}
                         {ings.length > 4 && (
-                          <li className="text-xs font-semibold text-[#c23b5a] pt-0.5">
+                          <li className="text-xs font-semibold text-brand pt-0.5">
                             + {ings.length - 4} ingrediente(s)
                           </li>
                         )}
@@ -633,7 +633,7 @@ export default function ReceitasPage() {
                 value={form.nome}
                 onChange={(e) => setForm({ ...form, nome: e.target.value })}
                 placeholder="Ex: Dindin Gourmet de Ninho com Nutella"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
             </div>
 
@@ -646,7 +646,7 @@ export default function ReceitasPage() {
                 onChange={(e) =>
                   setForm({ ...form, categoria: e.target.value })
                 }
-                className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+                className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               >
                 {CATEGORIAS_RECEITA.map((cat) => (
                   <option key={cat} value={cat}>
@@ -672,7 +672,7 @@ export default function ReceitasPage() {
                   setForm({ ...form, rendimento: e.target.value })
                 }
                 placeholder="Ex: 15"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
             </div>
 
@@ -687,7 +687,7 @@ export default function ReceitasPage() {
                   setForm({ ...form, unidade_rendimento: e.target.value })
                 }
                 placeholder="Ex: un, pote, caixa"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
             </div>
 
@@ -705,7 +705,7 @@ export default function ReceitasPage() {
                   setForm({ ...form, margem_lucro_desejada: e.target.value })
                 }
                 placeholder="Ex: 100"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
             </div>
           </div>
@@ -719,7 +719,7 @@ export default function ReceitasPage() {
               value={form.descricao}
               onChange={(e) => setForm({ ...form, descricao: e.target.value })}
               placeholder="Ex: Usar 15g de Nutella em cada saquinho antes de encher..."
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
             />
           </div>
 
@@ -733,7 +733,7 @@ export default function ReceitasPage() {
                 type="button"
                 onClick={addIngredientRow}
                 disabled={insumos.length === 0}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#fdf0f3] hover:bg-[#f9dee5] text-[#c23b5a] text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-brand-soft hover:bg-brand-soft-hover text-brand text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Adicionar Ingrediente</span>
@@ -773,7 +773,7 @@ export default function ReceitasPage() {
                               insumo_id: e.target.value,
                             })
                           }
-                          className="w-full px-3 py-2 rounded-lg border border-[#e2d6c8] bg-white text-sm text-[#2b1b17] focus:outline-none focus:border-[#c23b5a]"
+                          className="w-full px-3 py-2 rounded-lg border border-[#e2d6c8] bg-white text-sm text-[#2b1b17] focus:outline-none focus:border-brand"
                         >
                           {insumos.map((ins) => (
                             <option key={ins.id} value={ins.id}>
@@ -796,7 +796,7 @@ export default function ReceitasPage() {
                             })
                           }
                           placeholder="Qtd."
-                          className="w-full pl-3 pr-10 py-2 rounded-lg border border-[#e2d6c8] bg-white text-sm focus:outline-none focus:border-[#c23b5a]"
+                          className="w-full pl-3 pr-10 py-2 rounded-lg border border-[#e2d6c8] bg-white text-sm focus:outline-none focus:border-brand"
                         />
                         <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-[#8c766d]">
                           {insumo?.unidade ?? ''}
@@ -827,7 +827,7 @@ export default function ReceitasPage() {
           </div>
 
           {/* Simulação de Precificação em Tempo Real */}
-          <div className="p-4 rounded-2xl bg-gradient-to-br from-[#2b1b17] to-[#4b252e] text-white grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="p-4 rounded-2xl brand-hero-gradient text-white grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
               <p className="text-[11px] text-rose-200/80 font-semibold">
                 Custo Total
@@ -875,7 +875,7 @@ export default function ReceitasPage() {
             <button
               type="submit"
               disabled={saving}
-              className="px-6 py-2.5 rounded-xl bg-[#c23b5a] hover:bg-[#a52d49] text-white text-sm font-bold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+              className="px-6 py-2.5 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-bold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
             >
               {saving
                 ? 'Salvando...'

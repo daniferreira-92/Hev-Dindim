@@ -17,21 +17,20 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import { FeedbackBanner } from '@/components/Feedback';
+import { useBranding } from '@/components/BrandingProvider';
 
 export default function LoginPage() {
   const router = useRouter();
-  const [mode, setMode] = useState<'login' | 'signup'>('login');
+  const { branding, refreshBranding } = useBranding();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     setError(null);
-    setSuccess(null);
 
     if (password.length < 6) {
       setError('A senha precisa ter pelo menos 6 caracteres.');
@@ -41,54 +40,29 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const supabase = createClient();
+      const { error: signInError } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
 
-      if (mode === 'login') {
-        const { error: signInError } = await supabase.auth.signInWithPassword({
-          email: email.trim(),
-          password,
-        });
-
-        if (signInError) {
-          if (signInError.message.toLowerCase().includes('invalid login')) {
-            setError('E-mail ou senha incorretos. Verifique seus dados.');
-          } else if (
-            signInError.message.toLowerCase().includes('email not confirmed')
-          ) {
-            setError(
-              'Seu e-mail ainda não foi confirmado. Verifique sua caixa de entrada (ou desative a confirmação de e-mail no painel do Supabase em Authentication > Providers > Email).'
-            );
-          } else {
-            setError(signInError.message);
-          }
-          return;
-        }
-
-        router.push('/');
-        router.refresh();
-      } else {
-        const { data, error: signUpError } = await supabase.auth.signUp({
-          email: email.trim(),
-          password,
-          options: {
-            emailRedirectTo: `${window.location.origin}/auth/callback`,
-          },
-        });
-
-        if (signUpError) {
-          setError(signUpError.message);
-          return;
-        }
-
-        if (data.session) {
-          router.push('/');
-          router.refresh();
-        } else {
-          setSuccess(
-            'Conta criada! Verifique seu e-mail para confirmar o cadastro e depois faça login.'
+      if (signInError) {
+        if (signInError.message.toLowerCase().includes('invalid login')) {
+          setError('E-mail ou senha incorretos. Verifique seus dados.');
+        } else if (
+          signInError.message.toLowerCase().includes('email not confirmed')
+        ) {
+          setError(
+            'Seu e-mail ainda não foi confirmado. Verifique sua caixa de entrada.'
           );
-          setMode('login');
+        } else {
+          setError(signInError.message);
         }
+        return;
       }
+
+      await refreshBranding();
+      router.push('/');
+      router.refresh();
     } catch (err) {
       setError(
         err instanceof Error
@@ -103,7 +77,7 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen grid lg:grid-cols-2 bg-[#faf6f1]">
       {/* Painel decorativo esquerdo */}
-      <div className="hidden lg:flex flex-col justify-between p-12 bg-gradient-to-br from-[#3a1d24] via-[#592332] to-[#9c2f4b] text-white relative overflow-hidden">
+      <div className="hidden lg:flex flex-col justify-between p-12 brand-hero-gradient text-white relative overflow-hidden">
         <div className="absolute -top-24 -right-24 w-96 h-96 rounded-full bg-white/5 blur-2xl" />
         <div className="absolute -bottom-32 -left-20 w-96 h-96 rounded-full bg-[#f59e0b]/15 blur-3xl" />
 
@@ -113,26 +87,24 @@ export default function LoginPage() {
           </div>
           <div>
             <h1 className="text-xl font-extrabold tracking-tight">
-              Tabela Dindin
+              {branding.nome_site}
             </h1>
-            <p className="text-xs text-rose-200 font-medium">
-              Gestão Profissional para Doces & Geladinhos
+            <p className="text-xs text-white/80 font-medium">
+              {branding.subtitulo_menu}
             </p>
           </div>
         </div>
 
         <div className="relative z-10 max-w-md space-y-6">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 border border-white/15 text-xs font-semibold text-rose-100">
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 border border-white/15 text-xs font-semibold text-white/90">
             <Sparkles className="w-3.5 h-3.5" />
-            Sua planilha transformada em sistema moderno
+            Painel administrativo exclusivo
           </div>
           <h2 className="text-4xl font-extrabold leading-tight">
-            Descubra o lucro real de cada receita e lote produzido.
+            {branding.login_titulo}
           </h2>
-          <p className="text-rose-100/85 text-base leading-relaxed">
-            Cadastre seus insumos uma única vez, monte fichas técnicas com
-            precificação automática e acompanhe o faturamento do seu negócio em
-            tempo real.
+          <p className="text-white/85 text-base leading-relaxed">
+            {branding.login_subtitulo}
           </p>
 
           <div className="grid gap-3 pt-2">
@@ -140,7 +112,7 @@ export default function LoginPage() {
               {
                 icon: Package,
                 title: 'Custo automático por grama ou unidade',
-                desc: 'Atualizou o preço do leite condensado? Suas receitas recalculam sozinhas.',
+                desc: 'Atualizou o preço de um insumo? Suas receitas recalculam sozinhas.',
               },
               {
                 icon: Calculator,
@@ -160,13 +132,11 @@ export default function LoginPage() {
                   className="flex items-start gap-3.5 p-3.5 rounded-2xl bg-white/10 border border-white/10 backdrop-blur-xs"
                 >
                   <div className="p-2 rounded-xl bg-white/15 shrink-0">
-                    <Icon className="w-4 h-4 text-rose-100" />
+                    <Icon className="w-4 h-4 text-white/90" />
                   </div>
                   <div>
                     <p className="text-sm font-bold text-white">{item.title}</p>
-                    <p className="text-xs text-rose-100/75 mt-0.5">
-                      {item.desc}
-                    </p>
+                    <p className="text-xs text-white/75 mt-0.5">{item.desc}</p>
                   </div>
                 </div>
               );
@@ -174,70 +144,37 @@ export default function LoginPage() {
           </div>
         </div>
 
-        <div className="relative z-10 flex items-center gap-2 text-xs text-rose-200/80">
+        <div className="relative z-10 flex items-center gap-2 text-xs text-white/75">
           <CheckCircle2 className="w-4 h-4" />
-          <span>Dados protegidos com autenticação e segurança no Supabase</span>
+          <span>Acesso restrito e protegido com autenticação Supabase</span>
         </div>
       </div>
 
-      {/* Formulário direito */}
+      {/* Formulário de Login (somente Entrar) */}
       <div className="flex items-center justify-center p-6 sm:p-10">
         <div className="w-full max-w-md bg-white rounded-3xl border border-[#e8ddd1] shadow-xl shadow-[#2b1b17]/5 p-8">
           <div className="lg:hidden flex items-center gap-3 mb-6">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#c23b5a] to-[#e0657f] text-white flex items-center justify-center shadow-md">
+            <div className="w-11 h-11 rounded-2xl brand-gradient text-white flex items-center justify-center shadow-md">
               <IceCreamCone className="w-6 h-6" />
             </div>
             <div>
               <h1 className="text-lg font-extrabold text-[#2b1b17]">
-                Tabela Dindin
+                {branding.nome_site}
               </h1>
               <p className="text-xs text-[#6e5a53]">
-                Gestão Financeira e Produção
+                {branding.subtitulo_menu}
               </p>
             </div>
           </div>
 
           <div className="mb-6">
             <h2 className="text-2xl font-extrabold text-[#2b1b17]">
-              {mode === 'login' ? 'Bem-vindo de volta!' : 'Crie sua conta'}
+              Entrar no Sistema
             </h2>
             <p className="text-sm text-[#6e5a53] mt-1">
-              {mode === 'login'
-                ? 'Entre para gerenciar seus insumos, receitas e vendas.'
-                : 'Comece agora a organizar sua produção e lucratividade.'}
+              Acesse sua conta para gerenciar insumos, receitas, produção e
+              finanças.
             </p>
-          </div>
-
-          {/* Abas Entrar / Criar conta */}
-          <div className="grid grid-cols-2 p-1 rounded-2xl bg-[#f5efe8] mb-6">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('login');
-                setError(null);
-              }}
-              className={`py-2.5 text-sm font-bold rounded-xl transition-all cursor-pointer ${
-                mode === 'login'
-                  ? 'bg-white text-[#c23b5a] shadow-xs'
-                  : 'text-[#6e5a53] hover:text-[#2b1b17]'
-              }`}
-            >
-              Entrar
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('signup');
-                setError(null);
-              }}
-              className={`py-2.5 text-sm font-bold rounded-xl transition-all cursor-pointer ${
-                mode === 'signup'
-                  ? 'bg-white text-[#c23b5a] shadow-xs'
-                  : 'text-[#6e5a53] hover:text-[#2b1b17]'
-              }`}
-            >
-              Criar conta
-            </button>
           </div>
 
           <div className="space-y-4">
@@ -246,13 +183,6 @@ export default function LoginPage() {
                 type="error"
                 message={error}
                 onDismiss={() => setError(null)}
-              />
-            )}
-            {success && (
-              <FeedbackBanner
-                type="success"
-                message={success}
-                onDismiss={() => setSuccess(null)}
               />
             )}
 
@@ -273,7 +203,7 @@ export default function LoginPage() {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="seuemail@exemplo.com"
-                    className="w-full pl-10 pr-4 py-3 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm transition-all"
+                    className="w-full pl-10 pr-4 py-3 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm transition-all"
                   />
                 </div>
               </div>
@@ -294,8 +224,8 @@ export default function LoginPage() {
                     minLength={6}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Mínimo de 6 caracteres"
-                    className="w-full pl-10 pr-11 py-3 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm transition-all"
+                    placeholder="Digite sua senha"
+                    className="w-full pl-10 pr-11 py-3 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm transition-all"
                   />
                   <button
                     type="button"
@@ -315,15 +245,9 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl bg-[#c23b5a] hover:bg-[#a52d49] text-white font-bold text-sm shadow-md shadow-[#c23b5a]/20 transition-all cursor-pointer disabled:opacity-60"
+                className="w-full flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl bg-brand hover:bg-brand-hover text-white font-bold text-sm shadow-md transition-all cursor-pointer disabled:opacity-60"
               >
-                <span>
-                  {loading
-                    ? 'Aguarde...'
-                    : mode === 'login'
-                    ? 'Entrar no Sistema'
-                    : 'Criar Minha Conta'}
-                </span>
+                <span>{loading ? 'Entrando...' : 'Entrar'}</span>
                 {!loading && <ArrowRight className="w-4 h-4" />}
               </button>
             </form>

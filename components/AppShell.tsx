@@ -10,6 +10,7 @@ import {
   Factory,
   Receipt,
   Wallet,
+  Settings,
   LogOut,
   Menu,
   X,
@@ -17,6 +18,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
+import { useBranding } from '@/components/BrandingProvider';
 
 const navItems = [
   { href: '/', label: 'Dashboard', icon: LayoutDashboard },
@@ -25,11 +27,13 @@ const navItems = [
   { href: '/producao', label: 'Produção / Lotes', icon: Factory },
   { href: '/custos-fixos', label: 'Custos Fixos', icon: Receipt },
   { href: '/financeiro', label: 'Financeiro', icon: Wallet },
+  { href: '/configuracoes', label: 'Configurações', icon: Settings },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const { branding } = useBranding();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
@@ -76,16 +80,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           onClick={() => setMobileOpen(false)}
           className="flex items-center gap-3 group"
         >
-          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#c23b5a] to-[#e0657f] text-white flex items-center justify-center shadow-md shadow-[#c23b5a]/20 group-hover:scale-105 transition-transform">
+          <div className="w-11 h-11 rounded-2xl brand-gradient text-white flex items-center justify-center shadow-md group-hover:scale-105 transition-transform shrink-0">
             <IceCreamCone className="w-6 h-6" />
           </div>
-          <div>
-            <span className="block text-base font-extrabold tracking-tight text-[#2b1b17]">
-              Tabela Dindin
+          <div className="min-w-0">
+            <span className="block text-base font-extrabold tracking-tight text-[#2b1b17] truncate">
+              {branding.nome_site}
             </span>
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-[#b04a61]">
-              <Sparkles className="w-3 h-3" />
-              Gestão de Doces
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-brand truncate max-w-full">
+              <Sparkles className="w-3 h-3 shrink-0" />
+              <span className="truncate">{branding.subtitulo_menu}</span>
             </span>
           </div>
         </Link>
@@ -110,13 +114,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               onClick={() => setMobileOpen(false)}
               className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all ${
                 isActive
-                  ? 'bg-[#fdf0f3] text-[#c23b5a] shadow-xs ring-1 ring-[#f6d5de]'
+                  ? 'bg-brand-soft text-brand shadow-xs ring-1 ring-brand-border'
                   : 'text-[#5b4740] hover:bg-[#f8f3ec] hover:text-[#2b1b17]'
               }`}
             >
               <Icon
                 className={`w-5 h-5 shrink-0 ${
-                  isActive ? 'text-[#c23b5a]' : 'text-[#8e786f]'
+                  isActive ? 'text-brand' : 'text-[#8e786f]'
                 }`}
               />
               <span>{item.label}</span>
@@ -141,7 +145,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           type="button"
           onClick={handleSignOut}
           disabled={signingOut}
-          className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-[#6e5a53] hover:text-[#c23b5a] hover:bg-[#fdf0f3] border border-transparent hover:border-[#f6d5de] transition-colors cursor-pointer disabled:opacity-60"
+          className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-[#6e5a53] hover:text-brand hover:bg-brand-soft border border-transparent hover:border-brand-border transition-colors cursor-pointer disabled:opacity-60"
         >
           <LogOut className="w-4 h-4" />
           <span>{signingOut ? 'Saindo...' : 'Sair da conta'}</span>
@@ -192,12 +196,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           >
             <Menu className="w-6 h-6" />
           </button>
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#c23b5a] to-[#e0657f] text-white flex items-center justify-center">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-xl brand-gradient text-white flex items-center justify-center shrink-0">
               <IceCreamCone className="w-4 h-4" />
             </div>
-            <span className="font-extrabold text-sm text-[#2b1b17]">
-              Tabela Dindin
+            <span className="font-extrabold text-sm text-[#2b1b17] truncate">
+              {branding.nome_site}
             </span>
           </div>
           <div className="w-10" />

@@ -20,7 +20,7 @@ export function EmptyState({
 }: EmptyStateProps) {
   return (
     <div className="flex flex-col items-center justify-center text-center py-14 px-6 bg-white rounded-2xl border border-dashed border-[#dfd2c3]">
-      <div className="w-14 h-14 rounded-2xl bg-[#fdf0f3] text-[#c23b5a] flex items-center justify-center mb-4">
+      <div className="w-14 h-14 rounded-2xl bg-brand-soft text-brand flex items-center justify-center mb-4">
         <Icon className="w-7 h-7" />
       </div>
       <h3 className="text-base font-bold text-[#2b1b17]">{title}</h3>
@@ -29,7 +29,7 @@ export function EmptyState({
         <button
           type="button"
           onClick={onAction}
-          className="mt-5 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#c23b5a] hover:bg-[#a52d49] text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
+          className="mt-5 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
         >
           {actionLabel}
         </button>
@@ -41,7 +41,7 @@ export function EmptyState({
 export function LoadingState({ message = 'Carregando dados...' }: { message?: string }) {
   return (
     <div className="flex flex-col items-center justify-center py-20 gap-3 text-[#6e5a53]">
-      <div className="w-9 h-9 rounded-full border-3 border-[#f0d5dc] border-t-[#c23b5a] animate-spin" />
+      <div className="w-9 h-9 rounded-full border-3 border-brand-border border-t-brand animate-spin" />
       <p className="text-sm font-medium">{message}</p>
     </div>
   );

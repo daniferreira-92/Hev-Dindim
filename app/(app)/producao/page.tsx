@@ -397,7 +397,7 @@ export default function ProducaoPage() {
           type="button"
           onClick={openNewModal}
           disabled={receitas.length === 0}
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#c23b5a] hover:bg-[#a52d49] text-white text-sm font-bold shadow-md shadow-[#c23b5a]/20 transition-all cursor-pointer disabled:opacity-50"
+          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-bold shadow-md transition-all cursor-pointer disabled:opacity-50"
         >
           <Plus className="w-4 h-4" />
           <span>Registrar Lote</span>
@@ -434,7 +434,7 @@ export default function ProducaoPage() {
             <span className="text-xs font-semibold uppercase tracking-wider text-[#8c766d]">
               Unidades Produzidas
             </span>
-            <PackageCheck className="w-5 h-5 text-[#c23b5a]" />
+            <PackageCheck className="w-5 h-5 text-brand" />
           </div>
           <p className="text-2xl font-extrabold text-[#2b1b17] mt-2">
             {formatNumber(summary.unidades)} un
@@ -491,13 +491,13 @@ export default function ProducaoPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar por código do lote ou receita..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/20 focus:border-[#c23b5a] text-sm"
+            className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand text-sm"
           />
         </div>
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
-          className="px-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] text-sm font-medium text-[#2b1b17] focus:outline-none focus:border-[#c23b5a]"
+          className="px-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] text-sm font-medium text-[#2b1b17] focus:outline-none focus:border-brand"
         >
           <option value="todos">Todos os status</option>
           <option value="concluido">Concluído</option>
@@ -613,7 +613,7 @@ export default function ProducaoPage() {
                           <button
                             type="button"
                             onClick={() => openEditModal(item)}
-                            className="p-2 rounded-xl text-[#6e5a53] hover:text-[#c23b5a] hover:bg-[#fdf0f3] transition-colors cursor-pointer"
+                            className="p-2 rounded-xl text-[#6e5a53] hover:text-brand hover:bg-brand-soft transition-colors cursor-pointer"
                             title="Editar lote"
                           >
                             <Pencil className="w-4 h-4" />
@@ -658,7 +658,7 @@ export default function ProducaoPage() {
                 onChange={(e) =>
                   setForm({ ...form, data_producao: e.target.value })
                 }
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
             </div>
 
@@ -672,7 +672,7 @@ export default function ProducaoPage() {
                 value={form.lote}
                 onChange={(e) => setForm({ ...form, lote: e.target.value })}
                 placeholder="Ex: LOTE-2026-01"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm font-mono"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm font-mono"
               />
             </div>
           </div>
@@ -685,7 +685,7 @@ export default function ProducaoPage() {
               required
               value={form.receita_id}
               onChange={(e) => applyRecipeDefaults(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
             >
               <option value="">Selecione uma receita...</option>
               {receitas.map((r) => (
@@ -712,7 +712,7 @@ export default function ProducaoPage() {
                   setForm({ ...form, quantidade_real: e.target.value })
                 }
                 placeholder="Ex: 18"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
             </div>
 
@@ -729,7 +729,7 @@ export default function ProducaoPage() {
                 onChange={(e) =>
                   setForm({ ...form, custo_total_producao: e.target.value })
                 }
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
             </div>
 
@@ -746,7 +746,7 @@ export default function ProducaoPage() {
                 onChange={(e) =>
                   setForm({ ...form, valor_unitario_venda: e.target.value })
                 }
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
             </div>
           </div>
@@ -761,7 +761,7 @@ export default function ProducaoPage() {
                 onChange={(e) =>
                   setForm({ ...form, status: e.target.value as StatusProducao })
                 }
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               >
                 <option value="concluido">Concluído</option>
                 <option value="em_producao">Em produção</option>
@@ -781,13 +781,13 @@ export default function ProducaoPage() {
                   setForm({ ...form, observacoes: e.target.value })
                 }
                 placeholder="Ex: Encomenda festa sábado..."
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
             </div>
           </div>
 
           {/* Preview ao vivo */}
-          <div className="p-4 rounded-2xl bg-gradient-to-br from-[#2b1b17] to-[#4b252e] text-white grid grid-cols-3 gap-3">
+          <div className="p-4 rounded-2xl brand-hero-gradient text-white grid grid-cols-3 gap-3">
             <div>
               <p className="text-[11px] text-rose-200/80 font-semibold">
                 Custo Unit. Real
@@ -826,7 +826,7 @@ export default function ProducaoPage() {
                 onChange={(e) =>
                   setForm({ ...form, lancar_financeiro: e.target.checked })
                 }
-                className="w-4 h-4 accent-[#c23b5a] rounded"
+                className="w-4 h-4 accent-brand rounded"
               />
               <span className="text-xs font-semibold text-[#2b1b17]">
                 Lançar o faturamento deste lote automaticamente no Financeiro
@@ -845,7 +845,7 @@ export default function ProducaoPage() {
             <button
               type="submit"
               disabled={saving}
-              className="px-6 py-2.5 rounded-xl bg-[#c23b5a] hover:bg-[#a52d49] text-white text-sm font-bold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+              className="px-6 py-2.5 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-bold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
             >
               {saving
                 ? 'Salvando...'

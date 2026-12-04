@@ -103,3 +103,17 @@ export interface Financeiro {
   created_at: string;
   updated_at: string;
 }
+
+export interface Configuracao {
+  id: string;
+  user_id: string;
+  nome_site: string;
+  subtitulo_menu: string;
+  login_titulo: string;
+  login_subtitulo: string;
+  tema_id: string;
+  cor_primaria: string;
+  cor_destaque: string;
+  created_at: string;
+  updated_at: string;
+}

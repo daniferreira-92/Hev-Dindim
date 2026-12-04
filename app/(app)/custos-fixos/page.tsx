@@ -300,7 +300,7 @@ export default function CustosFixosPage() {
         <button
           type="button"
           onClick={openNewModal}
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#c23b5a] hover:bg-[#a52d49] text-white text-sm font-bold shadow-md shadow-[#c23b5a]/20 transition-all cursor-pointer"
+          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-bold shadow-md transition-all cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>Novo Custo Fixo</span>
@@ -318,7 +318,7 @@ export default function CustosFixosPage() {
       {/* Resumo */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 flex items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-[#fdf0f3] text-[#c23b5a] flex items-center justify-center shrink-0">
+          <div className="w-12 h-12 rounded-2xl bg-brand-soft text-brand flex items-center justify-center shrink-0">
             <Wallet className="w-6 h-6" />
           </div>
           <div>
@@ -429,7 +429,7 @@ export default function CustosFixosPage() {
                           type="button"
                           onClick={() => handleLaunchToFinance(item)}
                           disabled={launchingId === item.id}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#fdf0f3] hover:bg-[#f9dce4] text-[#c23b5a] text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-brand-soft hover:bg-brand-soft-hover text-brand text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
                           title="Lançar pagamento desta conta no Financeiro"
                         >
                           <ArrowUpRight className="w-3.5 h-3.5" />
@@ -442,7 +442,7 @@ export default function CustosFixosPage() {
                         <button
                           type="button"
                           onClick={() => openEditModal(item)}
-                          className="p-2 rounded-xl text-[#6e5a53] hover:text-[#c23b5a] hover:bg-[#fdf0f3] transition-colors cursor-pointer"
+                          className="p-2 rounded-xl text-[#6e5a53] hover:text-brand hover:bg-brand-soft transition-colors cursor-pointer"
                           title="Editar"
                         >
                           <Pencil className="w-4 h-4" />
@@ -483,7 +483,7 @@ export default function CustosFixosPage() {
               value={form.nome}
               onChange={(e) => setForm({ ...form, nome: e.target.value })}
               placeholder="Ex: Energia do Freezer, Gás de Cozinha, DAS MEI..."
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
             />
           </div>
 
@@ -497,7 +497,7 @@ export default function CustosFixosPage() {
                 onChange={(e) =>
                   setForm({ ...form, categoria: e.target.value })
                 }
-                className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-[#c23b5a] text-sm"
+                className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-sm"
               >
                 {CATEGORIAS_CUSTO.map((cat) => (
                   <option key={cat} value={cat}>
@@ -521,7 +521,7 @@ export default function CustosFixosPage() {
                   setForm({ ...form, valor_mensal: e.target.value })
                 }
                 placeholder="Ex: 150.00"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-sm"
               />
             </div>
 
@@ -538,7 +538,7 @@ export default function CustosFixosPage() {
                   setForm({ ...form, dia_vencimento: e.target.value })
                 }
                 placeholder="1 a 31"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-sm"
               />
             </div>
           </div>
@@ -554,7 +554,7 @@ export default function CustosFixosPage() {
                 setForm({ ...form, observacoes: e.target.value })
               }
               placeholder="Ex: Pago via Pix automático..."
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-[#c23b5a] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-sm"
             />
           </div>
 
@@ -563,7 +563,7 @@ export default function CustosFixosPage() {
               type="checkbox"
               checked={form.ativo}
               onChange={(e) => setForm({ ...form, ativo: e.target.checked })}
-              className="w-4 h-4 accent-[#c23b5a] rounded"
+              className="w-4 h-4 accent-brand rounded"
             />
             <span className="text-sm font-semibold text-[#2b1b17]">
               Custo fixo ativo no cálculo mensal
@@ -581,7 +581,7 @@ export default function CustosFixosPage() {
             <button
               type="submit"
               disabled={saving}
-              className="px-6 py-2.5 rounded-xl bg-[#c23b5a] hover:bg-[#a52d49] text-white text-sm font-bold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+              className="px-6 py-2.5 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-bold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
             >
               {saving
                 ? 'Salvando...'

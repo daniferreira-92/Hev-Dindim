@@ -44,12 +44,14 @@ import {
   formatPercent,
 } from '@/utils/format';
 import { FeedbackBanner, LoadingState } from '@/components/Feedback';
+import { useBranding } from '@/components/BrandingProvider';
 
 type PeriodFilter = '30d' | '90d' | 'mes' | 'todos';
 
 const PIE_COLORS = ['#059669', '#dc2626'];
 
 export default function DashboardPage() {
+  const { branding } = useBranding();
   const [period, setPeriod] = useState<PeriodFilter>('todos');
   const [insumos, setInsumos] = useState<Insumo[]>([]);
   const [receitas, setReceitas] = useState<ReceitaComCusto[]>([]);
@@ -284,7 +286,7 @@ export default function DashboardPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#2b1b17]">
-            Dashboard Tabela Dindin
+            Dashboard {branding.nome_site}
           </h1>
           <p className="text-sm text-[#6e5a53] mt-1">
             Visão completa da sua produção, margens de lucro e fluxo de caixa.
@@ -306,7 +308,7 @@ export default function DashboardPage() {
               onClick={() => setPeriod(opt.id)}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                 period === opt.id
-                  ? 'bg-[#c23b5a] text-white shadow-xs'
+                  ? 'bg-brand text-white shadow-xs'
                   : 'text-[#6e5a53] hover:text-[#2b1b17]'
               }`}
             >
@@ -330,10 +332,10 @@ export default function DashboardPage() {
         <>
           {/* Guia de Primeiros Passos (aparece até o dono completar o primeiro ciclo) */}
           {showOnboarding && (
-            <div className="bg-gradient-to-br from-[#3a1d24] via-[#592332] to-[#9c2f4b] rounded-3xl p-6 text-white shadow-lg">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-rose-200 mb-2">
+            <div className="brand-hero-gradient rounded-3xl p-6 text-white shadow-lg">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-white/80 mb-2">
                 <Sparkles className="w-4 h-4" />
-                Primeiros passos no Tabela Dindin
+                Primeiros passos no {branding.nome_site}
               </div>
               <h2 className="text-xl font-extrabold">
                 Configure seu negócio em 3 passos simples
@@ -419,7 +421,7 @@ export default function DashboardPage() {
                 <span className="text-xs font-bold uppercase tracking-wider text-[#8c766d]">
                   Faturamento (Lotes)
                 </span>
-                <div className="p-2 rounded-xl bg-[#fdf0f3] text-[#c23b5a]">
+                <div className="p-2 rounded-xl bg-brand-soft text-brand">
                   <CircleDollarSign className="w-5 h-5" />
                 </div>
               </div>
@@ -508,7 +510,7 @@ export default function DashboardPage() {
                 </div>
                 <Link
                   href="/producao"
-                  className="text-xs font-bold text-[#c23b5a] hover:underline"
+                  className="text-xs font-bold text-brand hover:underline"
                 >
                   Ver lotes
                 </Link>
@@ -516,7 +518,7 @@ export default function DashboardPage() {
 
               {revenueChartData.length === 0 ? (
                 <div className="h-64 flex flex-col items-center justify-center text-center text-sm text-[#8c766d] bg-[#faf6f1] rounded-xl border border-dashed border-[#e2d6c8] p-6">
-                  <Factory className="w-8 h-8 text-[#c23b5a]/50 mb-2" />
+                  <Factory className="w-8 h-8 text-brand/50 mb-2" />
                   <p className="font-semibold text-[#54413b]">
                     Sem lotes produzidos neste período
                   </p>
@@ -562,7 +564,7 @@ export default function DashboardPage() {
                       <Legend wrapperStyle={{ fontSize: '12px' }} />
                       <Bar
                         dataKey="Faturamento"
-                        fill="#c23b5a"
+                        fill={branding.cor_primaria}
                         radius={[8, 8, 0, 0]}
                         maxBarSize={42}
                       />
@@ -591,7 +593,7 @@ export default function DashboardPage() {
                 </div>
                 <Link
                   href="/financeiro"
-                  className="text-xs font-bold text-[#c23b5a] hover:underline"
+                  className="text-xs font-bold text-brand hover:underline"
                 >
                   Detalhes
                 </Link>
@@ -599,7 +601,7 @@ export default function DashboardPage() {
 
               {cashflowPieData.length === 0 ? (
                 <div className="flex-1 min-h-64 flex flex-col items-center justify-center text-center text-sm text-[#8c766d] bg-[#faf6f1] rounded-xl border border-dashed border-[#e2d6c8] p-6">
-                  <Wallet className="w-8 h-8 text-[#c23b5a]/50 mb-2" />
+                  <Wallet className="w-8 h-8 text-brand/50 mb-2" />
                   <p className="font-semibold text-[#54413b]">
                     Sem movimentações no caixa
                   </p>
@@ -683,7 +685,7 @@ export default function DashboardPage() {
                 </div>
                 <Link
                   href="/receitas"
-                  className="text-xs font-bold text-[#c23b5a] hover:underline"
+                  className="text-xs font-bold text-brand hover:underline"
                 >
                   Receitas
                 </Link>
@@ -788,7 +790,7 @@ export default function DashboardPage() {
                   </div>
                   <Link
                     href="/producao"
-                    className="inline-flex items-center gap-1 text-xs font-bold text-[#c23b5a] hover:underline"
+                    className="inline-flex items-center gap-1 text-xs font-bold text-brand hover:underline"
                   >
                     <span>Ver todos</span>
                     <ArrowRight className="w-3.5 h-3.5" />

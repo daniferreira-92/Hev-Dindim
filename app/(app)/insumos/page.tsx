@@ -284,7 +284,7 @@ export default function InsumosPage() {
         <button
           type="button"
           onClick={openNewModal}
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#c23b5a] hover:bg-[#a52d49] text-white text-sm font-bold shadow-md shadow-[#c23b5a]/20 transition-all cursor-pointer"
+          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-bold shadow-md transition-all cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>Novo Insumo</span>
@@ -302,7 +302,7 @@ export default function InsumosPage() {
       {/* Cards de resumo */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 flex items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-[#fdf0f3] text-[#c23b5a] flex items-center justify-center shrink-0">
+          <div className="w-12 h-12 rounded-2xl bg-brand-soft text-brand flex items-center justify-center shrink-0">
             <Boxes className="w-6 h-6" />
           </div>
           <div>
@@ -358,13 +358,13 @@ export default function InsumosPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar por nome, marca ou fornecedor..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/20 focus:border-[#c23b5a] text-sm"
+            className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand text-sm"
           />
         </div>
         <select
           value={unitFilter}
           onChange={(e) => setUnitFilter(e.target.value)}
-          className="px-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] text-sm font-medium text-[#2b1b17] focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/20 focus:border-[#c23b5a]"
+          className="px-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] text-sm font-medium text-[#2b1b17] focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand"
         >
           <option value="todos">Todas as unidades</option>
           {UNIDADES.map((u) => (
@@ -436,7 +436,7 @@ export default function InsumosPage() {
                         {formatCurrency(item.preco_embalagem)}
                       </td>
                       <td className="py-4 px-4">
-                        <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#fdf0f3] text-[#c23b5a] font-bold text-xs">
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-brand-soft text-brand font-bold text-xs">
                           {formatUnitCost(item.custo_unitario)} / {item.unidade}
                         </span>
                       </td>
@@ -457,7 +457,7 @@ export default function InsumosPage() {
                           <button
                             type="button"
                             onClick={() => openEditModal(item)}
-                            className="p-2 rounded-xl text-[#6e5a53] hover:text-[#c23b5a] hover:bg-[#fdf0f3] transition-colors cursor-pointer"
+                            className="p-2 rounded-xl text-[#6e5a53] hover:text-brand hover:bg-brand-soft transition-colors cursor-pointer"
                             title="Editar insumo"
                           >
                             <Pencil className="w-4 h-4" />
@@ -499,7 +499,7 @@ export default function InsumosPage() {
               value={form.nome}
               onChange={(e) => setForm({ ...form, nome: e.target.value })}
               placeholder="Ex: Leite Condensado, Açúcar Cristal, Saquinho 5x24..."
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
             />
           </div>
 
@@ -513,7 +513,7 @@ export default function InsumosPage() {
                 onChange={(e) =>
                   setForm({ ...form, unidade: e.target.value as UnidadeInsumo })
                 }
-                className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+                className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               >
                 {UNIDADES.map((u) => (
                   <option key={u.value} value={u.value}>
@@ -537,7 +537,7 @@ export default function InsumosPage() {
                   setForm({ ...form, conteudo_embalagem: e.target.value })
                 }
                 placeholder="Ex: 395 ou 1000"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
             </div>
 
@@ -555,27 +555,27 @@ export default function InsumosPage() {
                   setForm({ ...form, preco_embalagem: e.target.value })
                 }
                 placeholder="Ex: 6.50"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
             </div>
           </div>
 
           {/* Preview do custo unitário */}
-          <div className="p-4 rounded-2xl bg-[#fdf0f3] border border-[#f5d0da] flex items-center justify-between gap-4">
+          <div className="p-4 rounded-2xl bg-brand-soft border border-brand-border flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-white text-[#c23b5a] shadow-xs">
+              <div className="p-2 rounded-xl bg-white text-brand shadow-xs">
                 <Calculator className="w-5 h-5" />
               </div>
               <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-[#9c344d]">
+                <p className="text-xs font-bold uppercase tracking-wider text-brand">
                   Custo Calculado por Unidade
                 </p>
-                <p className="text-xs text-[#7d4955]">
+                <p className="text-xs text-[#6e5a53]">
                   Usado automaticamente nas suas receitas
                 </p>
               </div>
             </div>
-            <p className="text-lg font-extrabold text-[#c23b5a]">
+            <p className="text-lg font-extrabold text-brand">
               {formatUnitCost(previewUnitCost)} / {form.unidade}
             </p>
           </div>
@@ -590,7 +590,7 @@ export default function InsumosPage() {
                 value={form.marca}
                 onChange={(e) => setForm({ ...form, marca: e.target.value })}
                 placeholder="Ex: Piracanjuba, Itambé..."
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
             </div>
 
@@ -605,7 +605,7 @@ export default function InsumosPage() {
                   setForm({ ...form, fornecedor: e.target.value })
                 }
                 placeholder="Ex: Atacadão, Assaí..."
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
             </div>
           </div>
@@ -623,7 +623,7 @@ export default function InsumosPage() {
                 onChange={(e) =>
                   setForm({ ...form, estoque_atual: e.target.value })
                 }
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
             </div>
 
@@ -639,7 +639,7 @@ export default function InsumosPage() {
                 onChange={(e) =>
                   setForm({ ...form, estoque_minimo: e.target.value })
                 }
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#c23b5a]/25 focus:border-[#c23b5a] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
             </div>
           </div>
@@ -655,7 +655,7 @@ export default function InsumosPage() {
             <button
               type="submit"
               disabled={saving}
-              className="px-6 py-2.5 rounded-xl bg-[#c23b5a] hover:bg-[#a52d49] text-white text-sm font-bold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+              className="px-6 py-2.5 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-bold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
             >
               {saving
                 ? 'Salvando...'
