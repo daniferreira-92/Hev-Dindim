@@ -6,6 +6,7 @@ export interface BrandingSettings {
   tema_id: string;
   cor_primaria: string;
   cor_destaque: string;
+  logo_url: string | null;
 }
 
 export interface ThemePreset {
@@ -25,6 +26,7 @@ export const DEFAULT_BRANDING: BrandingSettings = {
   tema_id: 'framboesa',
   cor_primaria: '#c23b5a',
   cor_destaque: '#e0657f',
+  logo_url: null,
 };
 
 export const THEME_PRESETS: ThemePreset[] = [
@@ -151,5 +153,9 @@ export function normalizeBranding(
     cor_destaque: isValidHex(partial?.cor_destaque ?? '')
       ? partial!.cor_destaque!.trim().toLowerCase()
       : DEFAULT_BRANDING.cor_destaque,
+    logo_url:
+      typeof partial?.logo_url === 'string' && partial.logo_url.trim()
+        ? partial.logo_url.trim()
+        : null,
   };
 }

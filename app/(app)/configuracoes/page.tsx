@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Palette,
   Type,
@@ -8,12 +8,16 @@ import {
   RotateCcw,
   Check,
   Sparkles,
-  IceCreamCone,
   LayoutDashboard,
   Eye,
+  Upload,
+  Image as ImageIcon,
+  Wand2,
+  Trash2,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import { useBranding } from '@/components/BrandingProvider';
+import { BrandLogo } from '@/components/BrandLogo';
 import {
   applyThemeToDocument,
   DEFAULT_BRANDING,
@@ -22,13 +26,30 @@ import {
   THEME_PRESETS,
   type BrandingSettings,
 } from '@/utils/theme';
+import {
+  extractPaletteFromImageFile,
+  type ExtractedPaletteSuggestion,
+  type ImageColorExtractionResult,
+} from '@/utils/colorExtractor';
 import { FeedbackBanner } from '@/components/Feedback';
+
+const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 export default function ConfiguracoesPage() {
   const { branding, loaded, updateBrandingLocal } = useBranding();
   const [form, setForm] = useState<BrandingSettings>(branding);
   const [initialized, setInitialized] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  // Estado de upload e extração de paleta pela imagem
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [pendingLogoFile, setPendingLogoFile] = useState<File | null>(null);
+  const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
+  const [extracting, setExtracting] = useState(false);
+  const [extracted, setExtracted] =
+    useState<ImageColorExtractionResult | null>(null);
+
   const [feedback, setFeedback] = useState<{
     type: 'error' | 'success';
     message: string;
@@ -45,6 +66,15 @@ export default function ConfiguracoesPage() {
     }
   }, [loaded, initialized, branding]);
 
+  // Limpa URL temporária ao desmontar ou trocar a imagem
+  useEffect(() => {
+    return () => {
+      if (localPreviewUrl) {
+        URL.revokeObjectURL(localPreviewUrl);
+      }
+    };
+  }, [localPreviewUrl]);
+
   // Aplica pré-visualização ao vivo das cores enquanto edita; reverte ao sair se não salvou
   useEffect(() => {
     applyThemeToDocument(form.cor_primaria, form.cor_destaque);
@@ -55,6 +85,96 @@ export default function ConfiguracoesPage() {
       applyThemeToDocument(branding.cor_primaria, branding.cor_destaque);
     };
   }, [branding.cor_primaria, branding.cor_destaque]);
+
+  const effectiveLogoPreview = localPreviewUrl ?? form.logo_url;
+
+  async function handleImageSelected(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    setFeedback(null);
+
+    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+      setFeedback({
+        type: 'error',
+        message: 'Formato inválido. Envie uma imagem PNG, JPG ou WebP.',
+      });
+      event.target.value = '';
+      return;
+    }
+
+    if (file.size > MAX_IMAGE_BYTES) {
+      setFeedback({
+        type: 'error',
+        message: 'A imagem deve ter no máximo 5 MB.',
+      });
+      event.target.value = '';
+      return;
+    }
+
+    const previewUrl = URL.createObjectURL(file);
+    setPendingLogoFile(file);
+    setLocalPreviewUrl(previewUrl);
+    setExtracting(true);
+
+    try {
+      const result = await extractPaletteFromImageFile(file);
+      setExtracted(result);
+
+      // Aplica imediatamente a sugestão principal na pré-visualização
+      const mainSuggestion = result.suggestions[0];
+      if (mainSuggestion) {
+        setForm((prev) => ({
+          ...prev,
+          tema_id: mainSuggestion.id,
+          cor_primaria: mainSuggestion.cor_primaria,
+          cor_destaque: mainSuggestion.cor_destaque,
+        }));
+      }
+
+      setFeedback({
+        type: 'success',
+        message:
+          'Cores extraídas da sua imagem! Escolha uma das paletas sugeridas abaixo e clique em "Salvar Configurações" para publicar o logotipo e o tema.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível extrair as cores desta imagem.',
+      });
+    } finally {
+      setExtracting(false);
+    }
+  }
+
+  function handleApplyExtractedSuggestion(
+    suggestion: ExtractedPaletteSuggestion
+  ) {
+    setForm((prev) => ({
+      ...prev,
+      tema_id: suggestion.id,
+      cor_primaria: suggestion.cor_primaria,
+      cor_destaque: suggestion.cor_destaque,
+    }));
+  }
+
+  function handleRemoveLogo() {
+    setPendingLogoFile(null);
+    setLocalPreviewUrl(null);
+    setExtracted(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+    setForm((prev) => ({ ...prev, logo_url: null }));
+    setFeedback({
+      type: 'success',
+      message:
+        'Logotipo removido da pré-visualização. Clique em "Salvar Configurações" para voltar ao ícone padrão.',
+    });
+  }
 
   function handleSelectPreset(presetId: string) {
     const preset = THEME_PRESETS.find((p) => p.id === presetId);
@@ -68,6 +188,12 @@ export default function ConfiguracoesPage() {
   }
 
   function handleResetDefaults() {
+    setPendingLogoFile(null);
+    setLocalPreviewUrl(null);
+    setExtracted(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
     setForm(DEFAULT_BRANDING);
     setFeedback({
       type: 'success',
@@ -92,7 +218,6 @@ export default function ConfiguracoesPage() {
       return;
     }
 
-    const clean = normalizeBranding(form);
     setSaving(true);
     try {
       const supabase = createClient();
@@ -105,6 +230,49 @@ export default function ConfiguracoesPage() {
         throw new Error('Sua sessão expirou. Faça login novamente.');
       }
 
+      let finalLogoUrl = form.logo_url;
+
+      // Faz upload do novo logotipo para o bucket público `brand-assets`
+      if (pendingLogoFile) {
+        const ext =
+          pendingLogoFile.type === 'image/png'
+            ? 'png'
+            : pendingLogoFile.type === 'image/webp'
+            ? 'webp'
+            : 'jpg';
+        const storagePath = `${user.id}/logo-${Date.now()}.${ext}`;
+
+        const { error: uploadError } = await supabase.storage
+          .from('brand-assets')
+          .upload(storagePath, pendingLogoFile, {
+            cacheControl: '3600',
+            upsert: true,
+            contentType: pendingLogoFile.type,
+          });
+
+        if (uploadError) {
+          if (uploadError.message.toLowerCase().includes('bucket')) {
+            throw new Error(
+              'O bucket público "brand-assets" ainda não foi criado no Supabase Storage. Execute o script supabase/migrations/003_brand_logo_storage.sql no SQL Editor do Supabase e tente novamente.'
+            );
+          }
+          throw new Error(
+            `Erro ao enviar a imagem para o Storage: ${uploadError.message}`
+          );
+        }
+
+        const { data: publicUrlData } = supabase.storage
+          .from('brand-assets')
+          .getPublicUrl(storagePath);
+
+        finalLogoUrl = publicUrlData.publicUrl;
+      }
+
+      const clean = normalizeBranding({
+        ...form,
+        logo_url: finalLogoUrl,
+      });
+
       const { error } = await supabase.from('configuracoes').upsert(
         {
           user_id: user.id,
@@ -115,6 +283,7 @@ export default function ConfiguracoesPage() {
           tema_id: clean.tema_id,
           cor_primaria: clean.cor_primaria,
           cor_destaque: clean.cor_destaque,
+          logo_url: clean.logo_url,
         },
         { onConflict: 'user_id' }
       );
@@ -122,13 +291,21 @@ export default function ConfiguracoesPage() {
       if (error) {
         if (
           error.code === '42P01' ||
+          error.code === '42703' ||
+          error.message.toLowerCase().includes('logo_url') ||
           error.message.toLowerCase().includes('configuracoes')
         ) {
           throw new Error(
-            'A tabela "configuracoes" ainda não foi criada no seu Supabase. Execute o script SQL supabase/migrations/002_configuracoes.sql no SQL Editor do Supabase e tente novamente.'
+            'A coluna "logo_url" ou a tabela "configuracoes" ainda não foi atualizada no Supabase. Execute o script SQL supabase/migrations/003_brand_logo_storage.sql no SQL Editor do Supabase e tente novamente.'
           );
         }
         throw error;
+      }
+
+      setPendingLogoFile(null);
+      setLocalPreviewUrl(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
       }
 
       updateBrandingLocal(clean);
@@ -136,7 +313,7 @@ export default function ConfiguracoesPage() {
       setFeedback({
         type: 'success',
         message:
-          'Personalização salva com sucesso! O nome, os textos e o tema já foram aplicados em todo o sistema.',
+          'Personalização salva com sucesso! O logotipo, o nome, os textos e o tema já foram aplicados em todo o sistema.',
       });
     } catch (err) {
       setFeedback({
@@ -160,8 +337,8 @@ export default function ConfiguracoesPage() {
             Configurações & Personalização
           </h1>
           <p className="text-sm text-[#6e5a53] mt-1">
-            Personalize o nome da sua marca, os textos da tela de login e a
-            paleta de cores do sistema.
+            Envie seu logotipo para gerar paletas automáticas, personalize os
+            textos e escolha as cores da sua marca.
           </p>
         </div>
 
@@ -191,7 +368,181 @@ export default function ConfiguracoesPage() {
       >
         {/* Coluna esquerda (2/3): Formulários */}
         <div className="xl:col-span-2 space-y-6">
-          {/* Card 1: Textos e Marca */}
+          {/* Card 1: Upload de Logotipo & Extração Automática de Cores */}
+          <section className="bg-white rounded-2xl border border-[#eae0d5] p-6 shadow-xs space-y-5">
+            <div className="flex items-center gap-3 pb-4 border-b border-[#f3ebe2]">
+              <div className="p-2.5 rounded-xl bg-brand-soft text-brand">
+                <ImageIcon className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-extrabold text-[#2b1b17]">
+                  Logotipo & Tema pela Imagem
+                </h2>
+                <p className="text-xs text-[#8c766d]">
+                  Envie seu logotipo ou uma foto de referência (PNG, JPG ou
+                  WebP) para extrair automaticamente a paleta de cores da sua
+                  marca.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5">
+              {/* Preview atual da imagem */}
+              <div className="relative shrink-0">
+                {effectiveLogoPreview ? (
+                  <div className="w-24 h-24 rounded-2xl bg-[#fcfaf7] border border-[#e2d6c8] p-1.5 flex items-center justify-center overflow-hidden shadow-xs">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={effectiveLogoPreview}
+                      alt="Pré-visualização do logotipo"
+                      className="w-full h-full object-contain rounded-xl"
+                    />
+                  </div>
+                ) : (
+                  <div className="w-24 h-24 rounded-2xl border-2 border-dashed border-[#dfd2c3] bg-[#fcfaf7] flex flex-col items-center justify-center text-[#9c867c] gap-1">
+                    <ImageIcon className="w-6 h-6" />
+                    <span className="text-[10px] font-semibold">Sem logo</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Botões de upload */}
+              <div className="flex-1 space-y-2.5">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleImageSelected}
+                  className="hidden"
+                  id="brand-logo-upload"
+                />
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={extracting}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-bold shadow-xs transition-all cursor-pointer disabled:opacity-60"
+                  >
+                    <Upload className="w-4 h-4" />
+                    <span>
+                      {extracting
+                        ? 'Extraindo cores...'
+                        : effectiveLogoPreview
+                        ? 'Trocar Imagem'
+                        : 'Enviar Logotipo / Imagem'}
+                    </span>
+                  </button>
+
+                  {effectiveLogoPreview && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveLogo}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-red-50 text-[#6e5a53] hover:text-red-600 border border-[#e5d9cc] hover:border-red-200 text-xs font-bold transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remover logotipo</span>
+                    </button>
+                  )}
+                </div>
+
+                <p className="text-xs text-[#8c766d]">
+                  PNG, JPG ou WebP até 5 MB. O logotipo substituirá o ícone
+                  padrão na barra lateral e na tela de login.
+                </p>
+              </div>
+            </div>
+
+            {/* Resultado da Extração Automática via HTML5 Canvas */}
+            {extracted && (
+              <div className="p-4 rounded-2xl bg-[#fcfaf7] border border-[#eae0d5] space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Wand2 className="w-4 h-4 text-brand" />
+                    <p className="text-sm font-extrabold text-[#2b1b17]">
+                      Paletas geradas a partir da sua imagem
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-[#8c766d] mr-1">
+                      Cores detectadas:
+                    </span>
+                    {extracted.dominantColors.map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        onClick={() =>
+                          setForm((prev) => ({
+                            ...prev,
+                            tema_id: 'personalizado',
+                            cor_primaria: hex,
+                          }))
+                        }
+                        title={`Usar ${hex} como cor primária`}
+                        className="w-5 h-5 rounded-full border-2 border-white shadow-xs hover:scale-110 transition-transform cursor-pointer"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {extracted.suggestions.map((sug) => {
+                    const selected =
+                      form.tema_id === sug.id &&
+                      form.cor_primaria.toLowerCase() ===
+                        sug.cor_primaria.toLowerCase();
+
+                    return (
+                      <button
+                        key={sug.id}
+                        type="button"
+                        onClick={() => handleApplyExtractedSuggestion(sug)}
+                        className={`text-left p-3.5 rounded-2xl border transition-all cursor-pointer ${
+                          selected
+                            ? 'border-brand bg-brand-soft ring-2 ring-brand/20'
+                            : 'border-[#e5d9cc] bg-white hover:border-[#cbb9a6]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <div className="flex items-center -space-x-1.5">
+                            <span
+                              className="w-6 h-6 rounded-full border-2 border-white shadow-xs"
+                              style={{ backgroundColor: sug.cor_primaria }}
+                              title={`Primária: ${sug.cor_primaria}`}
+                            />
+                            <span
+                              className="w-6 h-6 rounded-full border-2 border-white shadow-xs"
+                              style={{ backgroundColor: sug.cor_secundaria }}
+                              title={`Secundária: ${sug.cor_secundaria}`}
+                            />
+                            <span
+                              className="w-6 h-6 rounded-full border-2 border-white shadow-xs"
+                              style={{ backgroundColor: sug.cor_destaque }}
+                              title={`Destaque: ${sug.cor_destaque}`}
+                            />
+                          </div>
+                          {selected && (
+                            <span className="w-5 h-5 rounded-full bg-brand text-white flex items-center justify-center">
+                              <Check className="w-3 h-3" />
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs font-extrabold text-[#2b1b17]">
+                          {sug.name}
+                        </p>
+                        <p className="text-[11px] text-[#7d6860] mt-0.5">
+                          {sug.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Card 2: Textos e Marca */}
           <section className="bg-white rounded-2xl border border-[#eae0d5] p-6 shadow-xs space-y-5">
             <div className="flex items-center gap-3 pb-4 border-b border-[#f3ebe2]">
               <div className="p-2.5 rounded-xl bg-brand-soft text-brand">
@@ -276,7 +627,7 @@ export default function ConfiguracoesPage() {
             </div>
           </section>
 
-          {/* Card 2: Paleta de Cores */}
+          {/* Card 3: Paleta de Cores */}
           <section className="bg-white rounded-2xl border border-[#eae0d5] p-6 shadow-xs space-y-5">
             <div className="flex items-center gap-3 pb-4 border-b border-[#f3ebe2]">
               <div className="p-2.5 rounded-xl bg-brand-soft text-brand">
@@ -287,8 +638,8 @@ export default function ConfiguracoesPage() {
                   Tema de Cores do Sistema
                 </h2>
                 <p className="text-xs text-[#8c766d]">
-                  Escolha uma paleta pronta ou personalize exatamente as cores da
-                  sua marca.
+                  Escolha uma paleta pronta ou ajuste manualmente as cores
+                  extraídas da sua imagem.
                 </p>
               </div>
             </div>
@@ -471,9 +822,11 @@ export default function ConfiguracoesPage() {
               Barra Lateral
             </p>
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl brand-gradient text-white flex items-center justify-center shadow-sm shrink-0">
-                <IceCreamCone className="w-5 h-5" />
-              </div>
+              <BrandLogo
+                logoUrl={effectiveLogoPreview}
+                alt={form.nome_site || DEFAULT_BRANDING.nome_site}
+                size="md"
+              />
               <div className="min-w-0">
                 <p className="text-sm font-extrabold text-[#2b1b17] truncate">
                   {form.nome_site || DEFAULT_BRANDING.nome_site}
@@ -502,10 +855,13 @@ export default function ConfiguracoesPage() {
 
           {/* Miniatura da Tela de Login */}
           <div className="rounded-2xl brand-hero-gradient p-5 text-white space-y-3 shadow-md">
-            <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center">
-                <IceCreamCone className="w-4 h-4" />
-              </div>
+            <div className="flex items-center gap-2.5">
+              <BrandLogo
+                logoUrl={effectiveLogoPreview}
+                alt={form.nome_site || DEFAULT_BRANDING.nome_site}
+                size="sm"
+                variant="glass"
+              />
               <span className="text-xs font-extrabold truncate">
                 {form.nome_site || DEFAULT_BRANDING.nome_site}
               </span>

@@ -14,11 +14,11 @@ import {
   LogOut,
   Menu,
   X,
-  IceCreamCone,
   Sparkles,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import { useBranding } from '@/components/BrandingProvider';
+import { BrandLogo } from '@/components/BrandLogo';
 
 const navItems = [
   { href: '/', label: 'Dashboard', icon: LayoutDashboard },
@@ -80,8 +80,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           onClick={() => setMobileOpen(false)}
           className="flex items-center gap-3 group"
         >
-          <div className="w-11 h-11 rounded-2xl brand-gradient text-white flex items-center justify-center shadow-md group-hover:scale-105 transition-transform shrink-0">
-            <IceCreamCone className="w-6 h-6" />
+          <div className="group-hover:scale-105 transition-transform">
+            <BrandLogo
+              logoUrl={branding.logo_url}
+              alt={branding.nome_site}
+              size="md"
+            />
           </div>
           <div className="min-w-0">
             <span className="block text-base font-extrabold tracking-tight text-[#2b1b17] truncate">
@@ -197,9 +201,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Menu className="w-6 h-6" />
           </button>
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-xl brand-gradient text-white flex items-center justify-center shrink-0">
-              <IceCreamCone className="w-4 h-4" />
-            </div>
+            <BrandLogo
+              logoUrl={branding.logo_url}
+              alt={branding.nome_site}
+              size="sm"
+            />
             <span className="font-extrabold text-sm text-[#2b1b17] truncate">
               {branding.nome_site}
             </span>

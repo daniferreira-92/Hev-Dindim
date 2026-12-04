@@ -217,6 +217,7 @@ CREATE TABLE IF NOT EXISTS public.configuracoes (
   tema_id TEXT NOT NULL DEFAULT 'framboesa',
   cor_primaria TEXT NOT NULL DEFAULT '#c23b5a',
   cor_destaque TEXT NOT NULL DEFAULT '#e0657f',
+  logo_url TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -434,3 +435,53 @@ DROP POLICY IF EXISTS "configuracoes_delete_own" ON public.configuracoes;
 CREATE POLICY "configuracoes_delete_own" ON public.configuracoes
   FOR DELETE TO authenticated
   USING (auth.uid() = user_id);
+
+-- ============================================================================
+-- STORAGE: Bucket público `brand-assets` para logotipos e referências de tema
+-- ============================================================================
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'brand-assets',
+  'brand-assets',
+  TRUE,
+  5242880,
+  ARRAY['image/png', 'image/jpeg', 'image/webp']
+)
+ON CONFLICT (id) DO UPDATE
+SET
+  public = TRUE,
+  file_size_limit = 5242880,
+  allowed_mime_types = ARRAY['image/png', 'image/jpeg', 'image/webp'];
+
+DROP POLICY IF EXISTS "brand_assets_public_read" ON storage.objects;
+CREATE POLICY "brand_assets_public_read" ON storage.objects
+  FOR SELECT TO public
+  USING (bucket_id = 'brand-assets');
+
+DROP POLICY IF EXISTS "brand_assets_auth_insert" ON storage.objects;
+CREATE POLICY "brand_assets_auth_insert" ON storage.objects
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    bucket_id = 'brand-assets'
+    AND (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+DROP POLICY IF EXISTS "brand_assets_auth_update" ON storage.objects;
+CREATE POLICY "brand_assets_auth_update" ON storage.objects
+  FOR UPDATE TO authenticated
+  USING (
+    bucket_id = 'brand-assets'
+    AND (storage.foldername(name))[1] = auth.uid()::text
+  )
+  WITH CHECK (
+    bucket_id = 'brand-assets'
+    AND (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+DROP POLICY IF EXISTS "brand_assets_auth_delete" ON storage.objects;
+CREATE POLICY "brand_assets_auth_delete" ON storage.objects
+  FOR DELETE TO authenticated
+  USING (
+    bucket_id = 'brand-assets'
+    AND (storage.foldername(name))[1] = auth.uid()::text
+  );

@@ -3,7 +3,6 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  IceCreamCone,
   Mail,
   Lock,
   Eye,
@@ -18,6 +17,7 @@ import {
 import { createClient } from '@/utils/supabase/client';
 import { FeedbackBanner } from '@/components/Feedback';
 import { useBranding } from '@/components/BrandingProvider';
+import { BrandLogo } from '@/components/BrandLogo';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -82,9 +82,12 @@ export default function LoginPage() {
         <div className="absolute -bottom-32 -left-20 w-96 h-96 rounded-full bg-[#f59e0b]/15 blur-3xl" />
 
         <div className="relative z-10 flex items-center gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-white/15 backdrop-blur flex items-center justify-center border border-white/20">
-            <IceCreamCone className="w-7 h-7 text-white" />
-          </div>
+          <BrandLogo
+            logoUrl={branding.logo_url}
+            alt={branding.nome_site}
+            size="lg"
+            variant="glass"
+          />
           <div>
             <h1 className="text-xl font-extrabold tracking-tight">
               {branding.nome_site}
@@ -154,9 +157,11 @@ export default function LoginPage() {
       <div className="flex items-center justify-center p-6 sm:p-10">
         <div className="w-full max-w-md bg-white rounded-3xl border border-[#e8ddd1] shadow-xl shadow-[#2b1b17]/5 p-8">
           <div className="lg:hidden flex items-center gap-3 mb-6">
-            <div className="w-11 h-11 rounded-2xl brand-gradient text-white flex items-center justify-center shadow-md">
-              <IceCreamCone className="w-6 h-6" />
-            </div>
+            <BrandLogo
+              logoUrl={branding.logo_url}
+              alt={branding.nome_site}
+              size="md"
+            />
             <div>
               <h1 className="text-lg font-extrabold text-[#2b1b17]">
                 {branding.nome_site}

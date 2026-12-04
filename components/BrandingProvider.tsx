@@ -77,7 +77,7 @@ export function BrandingProvider({ children }: { children: React.ReactNode }) {
         const { data, error } = await supabase
           .from('configuracoes')
           .select(
-            'nome_site, subtitulo_menu, login_titulo, login_subtitulo, tema_id, cor_primaria, cor_destaque'
+            'nome_site, subtitulo_menu, login_titulo, login_subtitulo, tema_id, cor_primaria, cor_destaque, logo_url'
           )
           .eq('user_id', user.id)
           .maybeSingle();
@@ -90,7 +90,7 @@ export function BrandingProvider({ children }: { children: React.ReactNode }) {
         const { data, error } = await supabase
           .from('configuracoes')
           .select(
-            'nome_site, subtitulo_menu, login_titulo, login_subtitulo, tema_id, cor_primaria, cor_destaque'
+            'nome_site, subtitulo_menu, login_titulo, login_subtitulo, tema_id, cor_primaria, cor_destaque, logo_url'
           )
           .order('updated_at', { ascending: false })
           .limit(1)

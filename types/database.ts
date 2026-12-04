@@ -114,6 +114,7 @@ export interface Configuracao {
   tema_id: string;
   cor_primaria: string;
   cor_destaque: string;
+  logo_url: string | null;
   created_at: string;
   updated_at: string;
 }
