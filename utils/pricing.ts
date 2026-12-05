@@ -455,3 +455,79 @@ export function formatHoursToLabel(hours: number | null | undefined): string {
   if (remMin === 0) return `${wholeHours}h`;
   return `${wholeHours}h ${remMin}min`;
 }
+
+// ============================================================================
+// CÁLCULO DEFINITIVO DO LOTE DE PRODUÇÃO (com variação de rendimento real)
+// ============================================================================
+export interface ProductionBatchInputs {
+  custoInsumosLote: number; // Custo original dos ingredientes da receita (fixo no lote)
+  custoEmbalagemUnidade: number; // Soma de saquinho/adesivo por unidade
+  custoFixoUnitario: number; // Rateio água/luz por unidade (configuracoes_globais)
+  requerFogo: boolean;
+  custoGasPorLote: number; // Ex: R$ 0,30 se requer_fogo = true
+  maoDeObraUnitaria: number; // Custo de mão de obra por unidade da receita
+  quantidadeRealProduzida: number; // Quantidade real que saiu no dia
+  precoVendaRealUnitario: number; // Preço de venda real da receita
+}
+
+export interface ProductionBatchSummary {
+  custoInsumosLote: number;
+  custoEmbalagemTotal: number;
+  custoFixoTotal: number;
+  custoGasTotal: number;
+  custoMaoObraTotal: number;
+  custoTotalLote: number;
+  custoUnitarioReal: number;
+  faturamentoPrevistoLote: number;
+  lucroRealLote: number;
+  margemRealLotePct: number;
+  custoGasUnitario: number;
+  custoInsumoUnitarioReal: number;
+}
+
+export function calculateProductionBatch(
+  input: ProductionBatchInputs
+): ProductionBatchSummary {
+  const qtdReal = Math.max(0, Number(input.quantidadeRealProduzida) || 0);
+  const custoInsumosLote = Math.max(0, Number(input.custoInsumosLote) || 0);
+  const custoEmbUn = Math.max(0, Number(input.custoEmbalagemUnidade) || 0);
+  const custoFixoUn = Math.max(0, Number(input.custoFixoUnitario) || 0);
+  const custoGasLote = Math.max(0, Number(input.custoGasPorLote) || 0);
+  const maoDeObraUn = Math.max(0, Number(input.maoDeObraUnitaria) || 0);
+  const precoVendaReal = Math.max(0, Number(input.precoVendaRealUnitario) || 0);
+
+  const custoEmbalagemTotal = custoEmbUn * qtdReal;
+  const custoFixoTotal = custoFixoUn * qtdReal;
+  const custoGasTotal = input.requerFogo ? custoGasLote : 0;
+  const custoMaoObraTotal = maoDeObraUn * qtdReal;
+
+  const custoTotalLote =
+    custoInsumosLote +
+    custoEmbalagemTotal +
+    custoFixoTotal +
+    custoGasTotal +
+    custoMaoObraTotal;
+
+  const custoUnitarioReal = qtdReal > 0 ? custoTotalLote / qtdReal : 0;
+  const faturamentoPrevistoLote = qtdReal * precoVendaReal;
+  const lucroRealLote = faturamentoPrevistoLote - custoTotalLote;
+  const margemRealLotePct =
+    faturamentoPrevistoLote > 0
+      ? (lucroRealLote / faturamentoPrevistoLote) * 100
+      : 0;
+
+  return {
+    custoInsumosLote,
+    custoEmbalagemTotal,
+    custoFixoTotal,
+    custoGasTotal,
+    custoMaoObraTotal,
+    custoTotalLote,
+    custoUnitarioReal,
+    faturamentoPrevistoLote,
+    lucroRealLote,
+    margemRealLotePct,
+    custoGasUnitario: qtdReal > 0 ? custoGasTotal / qtdReal : 0,
+    custoInsumoUnitarioReal: qtdReal > 0 ? custoInsumosLote / qtdReal : 0,
+  };
+}
