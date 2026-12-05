@@ -20,6 +20,9 @@ import {
   Box,
   Droplets,
   CircleDollarSign,
+  AlertTriangle,
+  CheckCircle2,
+  CreditCard,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type {
@@ -208,6 +211,19 @@ export default function ReceitasPage() {
         salario_desejado: Number(globalConfig.salario_desejado),
         dias_trabalhados: Number(globalConfig.dias_trabalhados),
         horas_trabalhadas_dia: Number(globalConfig.horas_trabalhadas_dia),
+        valor_hora_mao_obra: Number(globalConfig.valor_hora_mao_obra ?? 1),
+        lucro_minimo_percentual: Number(
+          globalConfig.lucro_minimo_percentual ?? 20
+        ),
+        taxa_cartao_percentual: Number(
+          globalConfig.taxa_cartao_percentual ?? 4
+        ),
+        margem_perdas_percentual: Number(
+          globalConfig.margem_perdas_percentual ?? 5
+        ),
+        markup_padrao_percentual: Number(
+          globalConfig.markup_padrao_percentual ?? 100
+        ),
       });
     }
     return calculateGlobalCosts(DEFAULT_GLOBAL_CONFIG);
@@ -259,10 +275,10 @@ export default function ReceitasPage() {
   const laborFromTimeEstimate = useMemo(() => {
     if (rendimentoNum <= 0) return 0;
     return (
-      (parseNum(form.tempo_preparo_horas) * globalSummary.maoDeObraHora) /
+      (parseNum(form.tempo_preparo_horas) * globalSummary.valorHoraMaoObra) /
       rendimentoNum
     );
-  }, [form.tempo_preparo_horas, globalSummary.maoDeObraHora, rendimentoNum]);
+  }, [form.tempo_preparo_horas, globalSummary.valorHoraMaoObra, rendimentoNum]);
 
   const livePricing = useMemo(() => {
     const manualLaborTrim = form.custo_mao_obra_unidade.trim();
@@ -277,13 +293,16 @@ export default function ReceitasPage() {
       somaEmbalagens,
       rendimento: rendimentoNum,
       tempoPreparoHoras: parseNum(form.tempo_preparo_horas),
-      margemLucroDesejada: DEFAULT_SUGGESTED_MARKUP_PCT,
+      margemLucroDesejada: globalSummary.markupPadraoPercentual,
       requerFogo: form.requer_fogo,
       custoFixoUnitarioGlobal: globalSummary.custoFixoUnitario,
       custoGasPorLote: globalSummary.custoGasPorLote,
-      custoMaoObraHora: globalSummary.maoDeObraHora,
+      custoMaoObraHora: globalSummary.valorHoraMaoObra,
       custoMaoObraUnidadeManual: manualLabor,
       precoVendaReal: realPrice,
+      taxaCartaoPercentual: globalSummary.taxaCartaoPercentual,
+      margemPerdasPercentual: globalSummary.margemPerdasPercentual,
+      lucroMinimoPercentual: globalSummary.lucroMinimoPercentual,
     });
   }, [
     somaIngredientes,
@@ -578,7 +597,8 @@ export default function ReceitasPage() {
     }
   }
 
-  const lucroPositivo = livePricing.lucroLiquidoUnidade >= 0;
+  const lucroSaudavel =
+    !livePricing.abaixoDoMinimo && livePricing.lucroLiquidoUnidade >= 0;
 
   return (
     <div className="space-y-6">
@@ -627,13 +647,25 @@ export default function ReceitasPage() {
               </strong>
             </span>
             <span className="text-[#54413b]">
-              Gás (se vai ao fogo):{' '}
-              <strong className="text-[#2b1b17]">
-                {formatCurrency(globalSummary.custoGasPorLote)}/lote
+              Taxa Cartão:{' '}
+              <strong className="text-red-700">
+                {formatPercent(globalSummary.taxaCartaoPercentual)}
+              </strong>
+            </span>
+            <span className="text-[#54413b]">
+              Perdas:{' '}
+              <strong className="text-amber-700">
+                {formatPercent(globalSummary.margemPerdasPercentual)}
+              </strong>
+            </span>
+            <span className="text-[#54413b]">
+              Lucro Mín.:{' '}
+              <strong className="text-emerald-700">
+                {formatPercent(globalSummary.lucroMinimoPercentual)}
               </strong>
             </span>
             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-brand-soft text-brand font-bold">
-              Mão de Obra base: {formatCurrency(globalSummary.maoDeObraHora)}/h
+              Hora: {formatCurrency(globalSummary.valorHoraMaoObra)}/h
             </span>
           </div>
           <Link
@@ -707,9 +739,17 @@ export default function ReceitasPage() {
               receita.preco_venda_real !== null &&
               receita.preco_venda_real !== undefined &&
               Number(receita.preco_venda_real) > 0;
-            const lucroReal = precoReal - Number(receita.custo_total_unitario);
-            const margemReal = precoReal > 0 ? (lucroReal / precoReal) * 100 : 0;
-            const isProfit = lucroReal >= 0;
+            const receitaLiquidaCard =
+              precoReal * (1 - globalSummary.taxaCartaoPercentual / 100);
+            const lucroReal =
+              receitaLiquidaCard - Number(receita.custo_total_unitario);
+            const margemReal =
+              receitaLiquidaCard > 0
+                ? (lucroReal / receitaLiquidaCard) * 100
+                : 0;
+            const isHealthy =
+              lucroReal >= 0 &&
+              margemReal >= globalSummary.lucroMinimoPercentual;
 
             return (
               <div
@@ -759,12 +799,12 @@ export default function ReceitasPage() {
                     </div>
                   </div>
 
-                  {/* FOCO PRINCIPAL: Preço de Venda Real + Lucro Real em Destaque */}
+                  {/* FOCO PRINCIPAL: Preço de Venda Real + Semáforo de Lucro Real */}
                   <div
                     className={`p-4 rounded-2xl border ${
-                      isProfit
+                      isHealthy
                         ? 'bg-emerald-50/75 border-emerald-200'
-                        : 'bg-red-50/80 border-red-200'
+                        : 'bg-red-50/85 border-red-300'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -783,27 +823,31 @@ export default function ReceitasPage() {
                       </div>
                       <div className="text-right">
                         <p
-                          className={`text-[11px] font-bold uppercase tracking-wider ${
-                            isProfit ? 'text-emerald-700' : 'text-red-700'
+                          className={`text-[11px] font-bold uppercase tracking-wider flex items-center justify-end gap-1 ${
+                            isHealthy ? 'text-emerald-700' : 'text-red-700'
                           }`}
                         >
+                          {!isHealthy && (
+                            <AlertTriangle className="w-3.5 h-3.5 animate-pulse" />
+                          )}
                           Lucro Real
                         </p>
                         <p
                           className={`text-xl font-extrabold mt-0.5 ${
-                            isProfit ? 'text-emerald-700' : 'text-red-700'
+                            isHealthy ? 'text-emerald-700' : 'text-red-700'
                           }`}
                         >
                           {formatCurrency(lucroReal)}
                         </p>
                         <span
                           className={`inline-block text-[11px] font-extrabold px-2 py-0.5 rounded-full ${
-                            isProfit
+                            isHealthy
                               ? 'bg-emerald-100 text-emerald-800'
                               : 'bg-red-100 text-red-800'
                           }`}
                         >
-                          {formatPercent(margemReal)} margem real
+                          {formatPercent(margemReal)}{' '}
+                          {isHealthy ? 'saudável' : 'abaixo do mín.'}
                         </span>
                       </div>
                     </div>
@@ -1104,7 +1148,8 @@ export default function ReceitasPage() {
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#f4eee7] text-[#54413b] text-base font-extrabold cursor-default select-all"
                 />
                 <p className="text-[11px] text-[#8c766d] mt-1">
-                  Markup padrão de {DEFAULT_SUGGESTED_MARKUP_PCT}%
+                  Markup padrão de{' '}
+                  {formatNumber(globalSummary.markupPadraoPercentual, 0)}%
                 </p>
               </div>
 
@@ -1135,73 +1180,125 @@ export default function ReceitasPage() {
               </div>
             </div>
 
-            {/* Painel de Destaque: Lucro Unitário Real + Margem Real (%) */}
+            {/* SEMÁFORO DE LUCRO: Alerta Vermelho (< mínimo) ou Verde Saudável */}
             <div
-              className={`rounded-xl p-4 border-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-                lucroPositivo
+              className={`rounded-xl p-4 border-2 space-y-3 ${
+                lucroSaudavel
                   ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-                  : 'bg-red-50 border-red-300 text-red-950'
+                  : 'bg-red-50 border-red-400 text-red-950'
               }`}
             >
-              <div className="flex items-center gap-3">
-                <div
-                  className={`p-2.5 rounded-xl shrink-0 ${
-                    lucroPositivo
-                      ? 'bg-emerald-100 text-emerald-700'
-                      : 'bg-red-100 text-red-700'
-                  }`}
-                >
-                  {lucroPositivo ? (
-                    <TrendingUp className="w-5 h-5" />
-                  ) : (
-                    <TrendingDown className="w-5 h-5" />
-                  )}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`p-2.5 rounded-xl shrink-0 ${
+                      lucroSaudavel
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : 'bg-red-100 text-red-700 animate-pulse'
+                    }`}
+                  >
+                    {lucroSaudavel ? (
+                      <TrendingUp className="w-5 h-5" />
+                    ) : (
+                      <TrendingDown className="w-5 h-5" />
+                    )}
+                  </div>
+                  <div>
+                    <p
+                      className={`text-[11px] font-extrabold uppercase tracking-wider ${
+                        lucroSaudavel ? 'text-emerald-700' : 'text-red-700'
+                      }`}
+                    >
+                      Lucro Unitário Real (pós-cartão)
+                    </p>
+                    <p
+                      className={`text-2xl font-extrabold leading-tight ${
+                        lucroSaudavel ? 'text-emerald-700' : 'text-red-700'
+                      }`}
+                    >
+                      {formatCurrency(livePricing.lucroLiquidoUnidade)}
+                      <span className="text-xs font-bold ml-1">/un</span>
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <p
-                    className={`text-[11px] font-extrabold uppercase tracking-wider ${
-                      lucroPositivo ? 'text-emerald-700' : 'text-red-700'
-                    }`}
-                  >
-                    Lucro Unitário Real
-                  </p>
-                  <p
-                    className={`text-2xl font-extrabold leading-tight ${
-                      lucroPositivo ? 'text-emerald-700' : 'text-red-700'
-                    }`}
-                  >
-                    {formatCurrency(livePricing.lucroLiquidoUnidade)}
-                    <span className="text-xs font-bold ml-1">/un</span>
-                  </p>
+
+                <div className="flex items-center gap-6 sm:text-right">
+                  <div>
+                    <p
+                      className={`text-[11px] font-extrabold uppercase tracking-wider ${
+                        lucroSaudavel ? 'text-emerald-700' : 'text-red-700'
+                      }`}
+                    >
+                      Margem Real
+                    </p>
+                    <p
+                      className={`text-2xl font-extrabold leading-tight ${
+                        lucroSaudavel ? 'text-emerald-700' : 'text-red-700'
+                      }`}
+                    >
+                      {formatPercent(livePricing.porcentagemLucroReal)}
+                    </p>
+                  </div>
+
+                  <div className="pl-5 border-l border-black/10">
+                    <p className="text-[11px] font-semibold opacity-75">
+                      Lucro do Lote ({formatNumber(rendimentoNum)} un)
+                    </p>
+                    <p className="text-lg font-extrabold">
+                      {formatCurrency(livePricing.lucroLiquidoLote)}
+                    </p>
+                  </div>
                 </div>
               </div>
 
-              <div className="flex items-center gap-6 sm:text-right">
-                <div>
-                  <p
-                    className={`text-[11px] font-extrabold uppercase tracking-wider ${
-                      lucroPositivo ? 'text-emerald-700' : 'text-red-700'
-                    }`}
-                  >
-                    Margem Real
-                  </p>
-                  <p
-                    className={`text-2xl font-extrabold leading-tight ${
-                      lucroPositivo ? 'text-emerald-700' : 'text-red-700'
-                    }`}
-                  >
-                    {formatPercent(livePricing.porcentagemLucroReal)}
-                  </p>
-                </div>
+              {/* Mensagem do Semáforo */}
+              <div
+                className={`flex items-start gap-2.5 p-3 rounded-xl text-xs font-bold ${
+                  lucroSaudavel
+                    ? 'bg-emerald-100/80 text-emerald-900'
+                    : 'bg-red-100 text-red-900'
+                }`}
+              >
+                {lucroSaudavel ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-700" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-700 animate-pulse" />
+                )}
+                <span>
+                  {lucroSaudavel
+                    ? `Lucro saudável! A margem real (${formatPercent(
+                        livePricing.porcentagemLucroReal
+                      )}) está acima do mínimo de segurança (${formatPercent(
+                        globalSummary.lucroMinimoPercentual
+                      )}).`
+                    : `CUIDADO: A margem real (${formatPercent(
+                        livePricing.porcentagemLucroReal
+                      )}) está abaixo do mínimo definido (${formatPercent(
+                        globalSummary.lucroMinimoPercentual
+                      )}). Você pode ter prejuízo com este preço.`}
+                </span>
+              </div>
 
-                <div className="pl-5 border-l border-black/10">
-                  <p className="text-[11px] font-semibold opacity-75">
-                    Lucro do Lote ({formatNumber(rendimentoNum)} un)
-                  </p>
-                  <p className="text-lg font-extrabold">
-                    {formatCurrency(livePricing.lucroLiquidoLote)}
-                  </p>
-                </div>
+              {/* Detalhamento dos Descontos (Taxa do Cartão + Perdas) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-black/10 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <CreditCard className="w-3.5 h-3.5 opacity-75" />
+                  (-) Taxa do Cartão (
+                  {formatNumber(globalSummary.taxaCartaoPercentual, 1)}%):{' '}
+                  <strong>
+                    {formatCurrency(livePricing.descontoCartaoUnidade)}
+                  </strong>
+                  <span className="opacity-75">
+                    • Líquido: {formatCurrency(livePricing.receitaLiquidaUnidade)}
+                  </span>
+                </span>
+                <span className="font-semibold">
+                  (-) Margem de Perdas (
+                  {formatNumber(globalSummary.margemPerdasPercentual, 1)}%):{' '}
+                  <strong>
+                    {formatCurrency(livePricing.custoPerdaInsumosUnidade)}/un
+                  </strong>
+                </span>
               </div>
             </div>
           </div>
@@ -1356,10 +1453,15 @@ export default function ReceitasPage() {
               <div className="p-3 rounded-xl bg-white border border-[#eae0d5]">
                 <p className="text-[10px] font-bold uppercase text-amber-700 flex items-center gap-1">
                   <Package className="w-3.5 h-3.5" />
-                  Insumos / un
+                  Insumos (+{formatNumber(globalSummary.margemPerdasPercentual, 0)}
+                  % perda)
                 </p>
                 <p className="text-sm font-extrabold text-[#2b1b17] mt-1">
                   {formatCurrency(livePricing.custoInsumosUnidade)}
+                </p>
+                <p className="text-[10px] text-[#8c766d] mt-0.5">
+                  Base {formatCurrency(livePricing.custoInsumosBaseUnidade)} +{' '}
+                  {formatUnitCost(livePricing.custoPerdaInsumosUnidade)}
                 </p>
               </div>
 

@@ -31,6 +31,11 @@ export interface GlobalCostInputs {
   salario_desejado: number;
   dias_trabalhados: number;
   horas_trabalhadas_dia: number;
+  valor_hora_mao_obra?: number;
+  lucro_minimo_percentual?: number;
+  taxa_cartao_percentual?: number;
+  margem_perdas_percentual?: number;
+  markup_padrao_percentual?: number;
 }
 
 export interface GlobalCostSummary {
@@ -42,6 +47,11 @@ export interface GlobalCostSummary {
   custoFixoUnitario: number;
   totalHorasMes: number;
   maoDeObraHora: number;
+  valorHoraMaoObra: number;
+  lucroMinimoPercentual: number;
+  taxaCartaoPercentual: number;
+  margemPerdasPercentual: number;
+  markupPadraoPercentual: number;
   custoGasPorLote: number;
 }
 
@@ -97,6 +107,11 @@ export const DEFAULT_GLOBAL_CONFIG: GlobalCostInputs = {
   salario_desejado: 1200.0,
   dias_trabalhados: 20,
   horas_trabalhadas_dia: 4,
+  valor_hora_mao_obra: 1.0,
+  lucro_minimo_percentual: 20.0,
+  taxa_cartao_percentual: 4.0,
+  margem_perdas_percentual: 5.0,
+  markup_padrao_percentual: 100.0,
 };
 
 export const DEFAULT_BUSINESS_CONFIG: BusinessHourlyInputs = {
@@ -139,6 +154,26 @@ export function calculateGlobalCosts(
 
   const totalHorasMes = dias * horasDia;
   const maoDeObraHora = totalHorasMes > 0 ? salario / totalHorasMes : 0;
+  const valorHoraMaoObra =
+    input.valor_hora_mao_obra !== undefined
+      ? Math.max(0, Number(input.valor_hora_mao_obra) || 0)
+      : 1.0;
+  const lucroMinimoPercentual =
+    input.lucro_minimo_percentual !== undefined
+      ? Math.max(0, Number(input.lucro_minimo_percentual) || 0)
+      : 20.0;
+  const taxaCartaoPercentual =
+    input.taxa_cartao_percentual !== undefined
+      ? Math.min(99, Math.max(0, Number(input.taxa_cartao_percentual) || 0))
+      : 4.0;
+  const margemPerdasPercentual =
+    input.margem_perdas_percentual !== undefined
+      ? Math.max(0, Number(input.margem_perdas_percentual) || 0)
+      : 5.0;
+  const markupPadraoPercentual =
+    input.markup_padrao_percentual !== undefined
+      ? Math.max(0, Number(input.markup_padrao_percentual) || 0)
+      : 100.0;
 
   return {
     custoAguaMensal,
@@ -149,6 +184,11 @@ export function calculateGlobalCosts(
     custoFixoUnitario,
     totalHorasMes,
     maoDeObraHora,
+    valorHoraMaoObra,
+    lucroMinimoPercentual,
+    taxaCartaoPercentual,
+    margemPerdasPercentual,
+    markupPadraoPercentual,
     custoGasPorLote,
   };
 }
@@ -260,6 +300,9 @@ export interface RecipePricingInputs {
   custoMaoObraHora: number;
   custoMaoObraUnidadeManual?: number | null;
   precoVendaReal?: number | null;
+  taxaCartaoPercentual?: number;
+  margemPerdasPercentual?: number;
+  lucroMinimoPercentual?: number;
 }
 
 export interface RecipePricingBreakdown {
@@ -270,6 +313,8 @@ export interface RecipePricingBreakdown {
   custoMaoObraTotal: number;
   custoTempoTotal: number;
   custoTotalLote: number;
+  custoInsumosBaseUnidade: number;
+  custoPerdaInsumosUnidade: number;
   custoInsumosUnidade: number;
   custoEmbalagensUnidade: number;
   custoFixoUnidade: number;
@@ -279,9 +324,12 @@ export interface RecipePricingBreakdown {
   custoTotalUnitario: number;
   precoVendaSugerido: number;
   precoVendaAtivo: number;
+  descontoCartaoUnidade: number;
+  receitaLiquidaUnidade: number;
   lucroLiquidoUnidade: number;
   lucroLiquidoLote: number;
   porcentagemLucroReal: number;
+  abaixoDoMinimo: boolean;
   shareInsumosPct: number;
   shareTempoPct: number;
   shareLucroPct: number;
@@ -351,13 +399,33 @@ export function calculateRecipePricing(
   const tempoHoras = Math.max(0, Number(input.tempoPreparoHoras) || 0);
   const margemDesejada = Math.max(0, Number(input.margemLucroDesejada) || 0);
   const custoMaoObraHora = Math.max(0, Number(input.custoMaoObraHora) || 0);
+  const taxaCartaoPct = Math.min(
+    99,
+    Math.max(0, Number(input.taxaCartaoPercentual ?? 0) || 0)
+  );
+  const margemPerdasPct = Math.max(
+    0,
+    Number(input.margemPerdasPercentual ?? 0) || 0
+  );
+  const lucroMinimoPct = Math.max(
+    0,
+    Number(input.lucroMinimoPercentual ?? 20) || 0
+  );
 
-  const custoInsumosTotal = somaIngredientes + somaEmbalagens;
-  const custoInsumosUnidade =
+  // 1. Custo de Insumos com Margem de Perdas (%)
+  const custoInsumosBaseUnidade =
     rendimento > 0 ? somaIngredientes / rendimento : 0;
+  const custoPerdaInsumosUnidade =
+    custoInsumosBaseUnidade * (margemPerdasPct / 100);
+  const custoInsumosUnidade =
+    custoInsumosBaseUnidade + custoPerdaInsumosUnidade;
+
   const custoEmbalagensUnidade =
     rendimento > 0 ? somaEmbalagens / rendimento : 0;
+  const custoInsumosTotal =
+    somaIngredientes * (1 + margemPerdasPct / 100) + somaEmbalagens;
 
+  // 2. Custo Fixo + Gás
   const custoFixoUnidade =
     input.custoFixoUnitarioGlobal !== undefined
       ? Math.max(0, Number(input.custoFixoUnitarioGlobal) || 0)
@@ -371,6 +439,7 @@ export function calculateRecipePricing(
     : 0;
   const custoGasUnidade = rendimento > 0 ? custoGasTotal / rendimento : 0;
 
+  // 3. Mão de Obra Unitária = (valor_hora_mao_obra * tempo_preparo_horas) / rendimento
   const hasManualLabor =
     input.custoMaoObraUnidadeManual !== undefined &&
     input.custoMaoObraUnidadeManual !== null &&
@@ -388,9 +457,10 @@ export function calculateRecipePricing(
   const custoTempoUnidade =
     custoFixoUnidade + custoGasUnidade + custoMaoObraUnidade;
 
+  // 4. Custo Total Unitário
   const custoTotalUnitario =
     custoInsumosUnidade + custoEmbalagensUnidade + custoTempoUnidade;
-  const custoTotalLote = custoInsumosTotal + custoTempoTotal;
+  const custoTotalLote = custoTotalUnitario * rendimento;
 
   const precoVendaSugerido =
     custoTotalUnitario * (1 + margemDesejada / 100);
@@ -403,20 +473,27 @@ export function calculateRecipePricing(
     ? Number(input.precoVendaReal)
     : precoVendaSugerido;
 
-  const lucroLiquidoUnidade = precoVendaAtivo - custoTotalUnitario;
+  // 5. Receita Líquida (pós-taxa de cartão), Lucro Real e Margem Real (%)
+  const descontoCartaoUnidade = precoVendaAtivo * (taxaCartaoPct / 100);
+  const receitaLiquidaUnidade = precoVendaAtivo - descontoCartaoUnidade;
+  const lucroLiquidoUnidade = receitaLiquidaUnidade - custoTotalUnitario;
   const lucroLiquidoLote = lucroLiquidoUnidade * rendimento;
   const porcentagemLucroReal =
-    precoVendaAtivo > 0 ? (lucroLiquidoUnidade / precoVendaAtivo) * 100 : 0;
+    receitaLiquidaUnidade > 0
+      ? (lucroLiquidoUnidade / receitaLiquidaUnidade) * 100
+      : 0;
+  const abaixoDoMinimo = porcentagemLucroReal < lucroMinimoPct;
 
-  const denom = precoVendaAtivo > 0 ? precoVendaAtivo : custoTotalUnitario;
+  const denom =
+    receitaLiquidaUnidade > 0 ? receitaLiquidaUnidade : custoTotalUnitario;
   const shareInsumosPct =
     denom > 0
       ? ((custoInsumosUnidade + custoEmbalagensUnidade) / denom) * 100
       : 0;
   const shareTempoPct = denom > 0 ? (custoTempoUnidade / denom) * 100 : 0;
   const shareLucroPct =
-    precoVendaAtivo > 0 && lucroLiquidoUnidade > 0
-      ? (lucroLiquidoUnidade / precoVendaAtivo) * 100
+    receitaLiquidaUnidade > 0 && lucroLiquidoUnidade > 0
+      ? (lucroLiquidoUnidade / receitaLiquidaUnidade) * 100
       : 0;
 
   return {
@@ -427,6 +504,8 @@ export function calculateRecipePricing(
     custoMaoObraTotal,
     custoTempoTotal,
     custoTotalLote,
+    custoInsumosBaseUnidade,
+    custoPerdaInsumosUnidade,
     custoInsumosUnidade,
     custoEmbalagensUnidade,
     custoFixoUnidade,
@@ -436,9 +515,12 @@ export function calculateRecipePricing(
     custoTotalUnitario,
     precoVendaSugerido,
     precoVendaAtivo,
+    descontoCartaoUnidade,
+    receitaLiquidaUnidade,
     lucroLiquidoUnidade,
     lucroLiquidoLote,
     porcentagemLucroReal,
+    abaixoDoMinimo,
     shareInsumosPct,
     shareTempoPct,
     shareLucroPct,
@@ -529,5 +611,115 @@ export function calculateProductionBatch(
     margemRealLotePct,
     custoGasUnitario: qtdReal > 0 ? custoGasTotal / qtdReal : 0,
     custoInsumoUnitarioReal: qtdReal > 0 ? custoInsumosLote / qtdReal : 0,
+  };
+}
+
+// ============================================================================
+// CONTROLE DE ESTOQUE DE INSUMOS: Semáforo + Custo Médio Ponderado em Compras
+// ============================================================================
+export type StockTrafficLight = 'saudavel' | 'baixo' | 'urgente';
+
+export interface StockStatusInfo {
+  status: StockTrafficLight;
+  label: string;
+  percentualEmbalagem: number;
+  limiteBaixo: number;
+}
+
+/**
+ * Classifica o estoque do insumo em semáforo:
+ * - Vermelho (`urgente`): estoque zerado ou negativo (<= 0) -> "Comprar Urgente"
+ * - Amarelo (`baixo`): estoque abaixo de 20% da embalagem original (ou abaixo do estoque mínimo configurado)
+ * - Verde (`saudavel`): estoque >= 20% da embalagem original
+ */
+export function getStockStatus(input: {
+  estoque_atual: number;
+  conteudo_embalagem: number;
+  estoque_minimo?: number | null;
+}): StockStatusInfo {
+  const atual = Number(input.estoque_atual) || 0;
+  const embalagem = Math.max(0, Number(input.conteudo_embalagem) || 0);
+  const minimoConfig = Math.max(0, Number(input.estoque_minimo ?? 0) || 0);
+  const limiteVintePorCento = embalagem * 0.2;
+  const limiteBaixo = Math.max(limiteVintePorCento, minimoConfig);
+  const percentualEmbalagem = embalagem > 0 ? (atual / embalagem) * 100 : 0;
+
+  if (atual <= 0) {
+    return {
+      status: 'urgente',
+      label: 'Comprar Urgente',
+      percentualEmbalagem,
+      limiteBaixo,
+    };
+  }
+
+  if (atual < limiteBaixo) {
+    return {
+      status: 'baixo',
+      label: 'Estoque Baixo',
+      percentualEmbalagem,
+      limiteBaixo,
+    };
+  }
+
+  return {
+    status: 'saudavel',
+    label: 'Saudável',
+    percentualEmbalagem,
+    limiteBaixo,
+  };
+}
+
+export interface PurchaseAverageCostInputs {
+  estoqueAtual: number;
+  custoUnitarioAtual: number;
+  conteudoEmbalagem: number;
+  quantidadeComprada: number;
+  valorPago: number;
+}
+
+export interface PurchaseAverageCostResult {
+  novoEstoque: number;
+  custoUnitarioCompra: number;
+  novoCustoUnitario: number;
+  novoPrecoEmbalagem: number;
+}
+
+/**
+ * Soma a nova compra ao estoque atual e calcula o novo custo médio ponderado.
+ * Quando o estoque anterior é positivo, pondera o saldo remanescente pelo custo antigo
+ * com a nova entrada pelo valor pago. Quando é <= 0, adota o custo da nova compra.
+ */
+export function calculatePurchaseAverageCost(
+  input: PurchaseAverageCostInputs
+): PurchaseAverageCostResult {
+  const estoqueAtual = Number(input.estoqueAtual) || 0;
+  const custoAtual = Math.max(0, Number(input.custoUnitarioAtual) || 0);
+  const embalagem = Math.max(0.0001, Number(input.conteudoEmbalagem) || 1);
+  const qtdComprada = Math.max(0, Number(input.quantidadeComprada) || 0);
+  const valorPago = Math.max(0, Number(input.valorPago) || 0);
+
+  const novoEstoque = Math.round((estoqueAtual + qtdComprada) * 10000) / 10000;
+  const custoUnitarioCompra = qtdComprada > 0 ? valorPago / qtdComprada : 0;
+
+  let novoCustoUnitario = custoAtual;
+  if (qtdComprada > 0) {
+    if (estoqueAtual > 0) {
+      const valorEstoqueAnterior = estoqueAtual * custoAtual;
+      novoCustoUnitario =
+        (valorEstoqueAnterior + valorPago) / (estoqueAtual + qtdComprada);
+    } else {
+      novoCustoUnitario = custoUnitarioCompra;
+    }
+  }
+
+  const novoPrecoEmbalagem =
+    Math.round(novoCustoUnitario * embalagem * 100) / 100;
+
+  return {
+    novoEstoque,
+    custoUnitarioCompra,
+    novoCustoUnitario,
+    novoPrecoEmbalagem,
   };
 }

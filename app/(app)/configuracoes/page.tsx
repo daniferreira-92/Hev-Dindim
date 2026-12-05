@@ -371,7 +371,7 @@ export default function ConfiguracoesPage() {
           }`}
         >
           <Sliders className="w-4 h-4" />
-          <span>Ajustes Globais (Água, Luz, Gás e Salário)</span>
+          <span>Parâmetros do Negócio & Custos</span>
         </button>
         <button
           type="button"

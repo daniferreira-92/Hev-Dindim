@@ -12,6 +12,9 @@ import {
   RotateCcw,
   ArrowRight,
   Calculator,
+  ShieldAlert,
+  CreditCard,
+  Percent,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type { ConfiguracaoGlobal } from '@/types/database';
@@ -35,6 +38,11 @@ interface GlobalFormState {
   salario_desejado: string;
   dias_trabalhados: string;
   horas_trabalhadas_dia: string;
+  valor_hora_mao_obra: string;
+  lucro_minimo_percentual: string;
+  taxa_cartao_percentual: string;
+  margem_perdas_percentual: string;
+  markup_padrao_percentual: string;
 }
 
 function defaultFormState(): GlobalFormState {
@@ -53,6 +61,21 @@ function defaultFormState(): GlobalFormState {
     salario_desejado: DEFAULT_GLOBAL_CONFIG.salario_desejado.toFixed(2),
     dias_trabalhados: String(DEFAULT_GLOBAL_CONFIG.dias_trabalhados),
     horas_trabalhadas_dia: String(DEFAULT_GLOBAL_CONFIG.horas_trabalhadas_dia),
+    valor_hora_mao_obra: (
+      DEFAULT_GLOBAL_CONFIG.valor_hora_mao_obra ?? 1
+    ).toFixed(2),
+    lucro_minimo_percentual: String(
+      DEFAULT_GLOBAL_CONFIG.lucro_minimo_percentual ?? 20
+    ),
+    taxa_cartao_percentual: String(
+      DEFAULT_GLOBAL_CONFIG.taxa_cartao_percentual ?? 4
+    ),
+    margem_perdas_percentual: String(
+      DEFAULT_GLOBAL_CONFIG.margem_perdas_percentual ?? 5
+    ),
+    markup_padrao_percentual: String(
+      DEFAULT_GLOBAL_CONFIG.markup_padrao_percentual ?? 100
+    ),
   };
 }
 
@@ -98,6 +121,13 @@ export function GlobalCostsSettings() {
             salario_desejado: String(cfg.salario_desejado),
             dias_trabalhados: String(cfg.dias_trabalhados),
             horas_trabalhadas_dia: String(cfg.horas_trabalhadas_dia),
+            valor_hora_mao_obra: String(cfg.valor_hora_mao_obra ?? 1),
+            lucro_minimo_percentual: String(cfg.lucro_minimo_percentual ?? 20),
+            taxa_cartao_percentual: String(cfg.taxa_cartao_percentual ?? 4),
+            margem_perdas_percentual: String(cfg.margem_perdas_percentual ?? 5),
+            markup_padrao_percentual: String(
+              cfg.markup_padrao_percentual ?? 100
+            ),
           });
         }
       } catch (err) {
@@ -137,6 +167,11 @@ export function GlobalCostsSettings() {
       salario_desejado: parseNum(form.salario_desejado),
       dias_trabalhados: Math.round(parseNum(form.dias_trabalhados)),
       horas_trabalhadas_dia: Math.round(parseNum(form.horas_trabalhadas_dia)),
+      valor_hora_mao_obra: parseNum(form.valor_hora_mao_obra),
+      lucro_minimo_percentual: parseNum(form.lucro_minimo_percentual),
+      taxa_cartao_percentual: parseNum(form.taxa_cartao_percentual),
+      margem_perdas_percentual: parseNum(form.margem_perdas_percentual),
+      markup_padrao_percentual: parseNum(form.markup_padrao_percentual),
     });
   }, [form]);
 
@@ -205,6 +240,23 @@ export function GlobalCostsSettings() {
         salario_desejado: Math.max(0, parseNum(form.salario_desejado)),
         dias_trabalhados: dias,
         horas_trabalhadas_dia: horas,
+        valor_hora_mao_obra: Math.max(0, parseNum(form.valor_hora_mao_obra)),
+        lucro_minimo_percentual: Math.min(
+          100,
+          Math.max(0, parseNum(form.lucro_minimo_percentual))
+        ),
+        taxa_cartao_percentual: Math.min(
+          99,
+          Math.max(0, parseNum(form.taxa_cartao_percentual))
+        ),
+        margem_perdas_percentual: Math.min(
+          100,
+          Math.max(0, parseNum(form.margem_perdas_percentual))
+        ),
+        markup_padrao_percentual: Math.max(
+          0,
+          parseNum(form.markup_padrao_percentual)
+        ),
       };
 
       const { error } = await supabase
@@ -320,8 +372,157 @@ export function GlobalCostsSettings() {
         </div>
       </div>
 
-      {/* Formulário dividido em 4 blocos técnicos */}
+      {/* Formulário dividido em Segurança Financeira + 4 blocos técnicos */}
       <form onSubmit={handleSave} className="space-y-5">
+        {/* Bloco Destaque: Parâmetros de Segurança Financeira */}
+        <section className="bg-white rounded-2xl border-2 border-brand/25 p-6 shadow-xs space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#f3ebe2]">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-brand-soft text-brand">
+                <ShieldAlert className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-extrabold text-[#2b1b17]">
+                  Parâmetros do Negócio & Segurança Financeira
+                </h2>
+                <p className="text-xs text-[#8c766d]">
+                  Protegem suas receitas contra prejuízos com taxas de cartão,
+                  perdas e margem abaixo do mínimo aceitável.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-50 text-red-700 font-bold">
+                <CreditCard className="w-3.5 h-3.5" />
+                Cartão: -{summary.taxaCartaoPercentual}%
+              </span>
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 font-bold">
+                Perdas: +{summary.margemPerdasPercentual}%
+              </span>
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-bold">
+                <Percent className="w-3.5 h-3.5" />
+                Mínimo: {summary.lucroMinimoPercentual}%
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-[#2b1b17] mb-1.5">
+                Valor da Minha Hora (R$) *
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                required
+                value={form.valor_hora_mao_obra}
+                onChange={(e) =>
+                  setForm({ ...form, valor_hora_mao_obra: e.target.value })
+                }
+                placeholder="1.00"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm font-extrabold"
+              />
+              <p className="text-[11px] text-[#8c766d] mt-1">
+                Aplicado no tempo de preparo
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[#2b1b17] mb-1.5">
+                Lucro Mínimo Aceitável (%) *
+              </label>
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                max="100"
+                required
+                value={form.lucro_minimo_percentual}
+                onChange={(e) =>
+                  setForm({ ...form, lucro_minimo_percentual: e.target.value })
+                }
+                placeholder="20"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm font-extrabold text-emerald-700"
+              />
+              <p className="text-[11px] text-[#8c766d] mt-1">
+                Abaixo disso dispara alerta vermelho
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[#2b1b17] mb-1.5">
+                Taxa da Maquininha (%) *
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                max="99"
+                required
+                value={form.taxa_cartao_percentual}
+                onChange={(e) =>
+                  setForm({ ...form, taxa_cartao_percentual: e.target.value })
+                }
+                placeholder="4"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm font-extrabold text-red-700"
+              />
+              <p className="text-[11px] text-[#8c766d] mt-1">
+                Descontada sobre o preço real
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[#2b1b17] mb-1.5">
+                Margem p/ Perdas (%) *
+              </label>
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                max="100"
+                required
+                value={form.margem_perdas_percentual}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    margem_perdas_percentual: e.target.value,
+                  })
+                }
+                placeholder="5"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm font-extrabold text-amber-700"
+              />
+              <p className="text-[11px] text-[#8c766d] mt-1">
+                Acréscimo de segurança nos insumos
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[#2b1b17] mb-1.5">
+                Markup Padrão (%) *
+              </label>
+              <input
+                type="number"
+                step="1"
+                min="0"
+                required
+                value={form.markup_padrao_percentual}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    markup_padrao_percentual: e.target.value,
+                  })
+                }
+                placeholder="100"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm font-extrabold"
+              />
+              <p className="text-[11px] text-[#8c766d] mt-1">
+                Base do Preço Sugerido
+              </p>
+            </div>
+          </div>
+        </section>
+
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {/* Bloco 1: Água */}
           <section className="bg-white rounded-2xl border border-[#eae0d5] p-6 shadow-xs space-y-4">

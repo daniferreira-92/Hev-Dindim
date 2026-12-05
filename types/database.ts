@@ -30,6 +30,20 @@ export interface Insumo {
   updated_at: string;
 }
 
+export interface CompraInsumo {
+  id: string;
+  user_id: string;
+  insumo_id: string;
+  data_compra: string;
+  quantidade_comprada: number;
+  valor_pago: number;
+  custo_unitario_compra: number;
+  observacoes: string | null;
+  created_at: string;
+  updated_at: string;
+  insumos?: Pick<Insumo, 'id' | 'nome' | 'unidade'> | null;
+}
+
 export interface Receita {
   id: string;
   user_id: string;
@@ -63,6 +77,7 @@ export interface ReceitaComCusto extends Receita {
   custo_total_unitario: number;
   custo_unitario: number;
   preco_sugerido_venda: number;
+  receita_liquida_unidade?: number;
   lucro_liquido_unidade: number;
   porcentagem_lucro_real: number;
 }
@@ -76,7 +91,13 @@ export interface ReceitaIngrediente {
   observacao: string | null;
   created_at: string;
   updated_at: string;
-  insumos?: Pick<Insumo, 'id' | 'nome' | 'unidade' | 'custo_unitario'> | null;
+  insumos?: Pick<
+    Insumo,
+    'id' | 'nome' | 'unidade' | 'custo_unitario'
+  > & {
+    estoque_atual?: number;
+    conteudo_embalagem?: number;
+  } | null;
 }
 
 export interface Producao {
@@ -215,6 +236,11 @@ export interface ConfiguracaoGlobal {
   salario_desejado: number;
   dias_trabalhados: number;
   horas_trabalhadas_dia: number;
+  valor_hora_mao_obra: number;
+  lucro_minimo_percentual: number;
+  taxa_cartao_percentual: number;
+  margem_perdas_percentual: number;
+  markup_padrao_percentual: number;
   custo_agua_mensal: number;
   custo_energia_mensal: number;
   custo_fixo_mensal_total: number;

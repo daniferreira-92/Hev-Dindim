@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS public.insumos (
   ) STORED,
   marca TEXT,
   fornecedor TEXT,
-  estoque_atual NUMERIC(12, 4) NOT NULL DEFAULT 0 CHECK (estoque_atual >= 0),
+  estoque_atual NUMERIC(12, 4) NOT NULL DEFAULT 0,
   estoque_minimo NUMERIC(12, 4) NOT NULL DEFAULT 0 CHECK (estoque_minimo >= 0),
   ativo BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -448,6 +448,11 @@ CREATE TABLE IF NOT EXISTS public.configuracoes_globais (
   salario_desejado NUMERIC(12, 2) NOT NULL DEFAULT 1200.00 CHECK (salario_desejado >= 0),
   dias_trabalhados INTEGER NOT NULL DEFAULT 20 CHECK (dias_trabalhados > 0 AND dias_trabalhados <= 31),
   horas_trabalhadas_dia INTEGER NOT NULL DEFAULT 4 CHECK (horas_trabalhadas_dia > 0 AND horas_trabalhadas_dia <= 24),
+  valor_hora_mao_obra NUMERIC(12, 2) NOT NULL DEFAULT 1.00 CHECK (valor_hora_mao_obra >= 0),
+  lucro_minimo_percentual NUMERIC(6, 2) NOT NULL DEFAULT 20.00 CHECK (lucro_minimo_percentual >= 0 AND lucro_minimo_percentual <= 100),
+  taxa_cartao_percentual NUMERIC(6, 2) NOT NULL DEFAULT 4.00 CHECK (taxa_cartao_percentual >= 0 AND taxa_cartao_percentual < 100),
+  margem_perdas_percentual NUMERIC(6, 2) NOT NULL DEFAULT 5.00 CHECK (margem_perdas_percentual >= 0 AND margem_perdas_percentual <= 100),
+  markup_padrao_percentual NUMERIC(6, 2) NOT NULL DEFAULT 100.00 CHECK (markup_padrao_percentual >= 0),
   custo_agua_mensal NUMERIC(12, 4) GENERATED ALWAYS AS (
     ROUND((fatura_agua * (percentual_rateio_agua / 100.0))::NUMERIC, 4)
   ) STORED,
@@ -510,7 +515,11 @@ WITH base AS (
     r.updated_at,
     COALESCE(cg.custo_fixo_unitario, 0.0000)::NUMERIC AS custo_fixo_un_global,
     COALESCE(cg.custo_gas_por_lote, 0.3000)::NUMERIC AS custo_gas_lote_global,
-    COALESCE(cg.custo_mao_obra_hora, cn.custo_mao_obra_hora, 0.0000)::NUMERIC AS custo_mao_obra_hora,
+    COALESCE(cg.valor_hora_mao_obra, 1.00)::NUMERIC AS valor_hora_mao_obra,
+    COALESCE(cg.lucro_minimo_percentual, 20.00)::NUMERIC AS lucro_minimo_percentual,
+    COALESCE(cg.taxa_cartao_percentual, 4.00)::NUMERIC AS taxa_cartao_percentual,
+    COALESCE(cg.margem_perdas_percentual, 5.00)::NUMERIC AS margem_perdas_percentual,
+    COALESCE(cg.markup_padrao_percentual, 100.00)::NUMERIC AS markup_padrao_percentual,
     COALESCE(cn.custo_fixo_hora, 0.0000)::NUMERIC AS custo_fixo_hora,
     COALESCE(SUM(ri.quantidade_usada * i.custo_unitario), 0.00)::NUMERIC AS custo_insumos_total
   FROM public.receitas r
@@ -522,19 +531,22 @@ WITH base AS (
     r.id,
     cg.custo_fixo_unitario,
     cg.custo_gas_por_lote,
-    cg.custo_mao_obra_hora,
-    cn.custo_mao_obra_hora,
+    cg.valor_hora_mao_obra,
+    cg.lucro_minimo_percentual,
+    cg.taxa_cartao_percentual,
+    cg.margem_perdas_percentual,
+    cg.markup_padrao_percentual,
     cn.custo_fixo_hora
 ),
 calculado AS (
   SELECT
     b.*,
-    (b.custo_insumos_total / b.rendimento) AS custo_insumos_un_raw,
+    ((b.custo_insumos_total / b.rendimento) * (1 + (b.margem_perdas_percentual / 100.0))) AS custo_insumos_un_raw,
     b.custo_fixo_un_global AS custo_fixo_un_raw,
     (CASE WHEN b.requer_fogo THEN b.custo_gas_lote_global / b.rendimento ELSE 0.0000 END) AS custo_gas_un_raw,
     (CASE
       WHEN b.mao_obra_manual_un > 0 THEN b.mao_obra_manual_un
-      ELSE ((b.tempo_preparo_horas * b.custo_mao_obra_hora) / b.rendimento)
+      ELSE ((b.tempo_preparo_horas * b.valor_hora_mao_obra) / b.rendimento)
     END) AS custo_mao_obra_un_raw
   FROM base b
 ),
@@ -543,45 +555,52 @@ final AS (
     c.*,
     (c.custo_fixo_un_raw + c.custo_gas_un_raw + c.custo_mao_obra_un_raw) AS custo_tempo_un_raw,
     (c.custo_insumos_un_raw + c.custo_fixo_un_raw + c.custo_gas_un_raw + c.custo_mao_obra_un_raw) AS custo_total_un_raw,
-    ((c.custo_insumos_un_raw + c.custo_fixo_un_raw + c.custo_gas_un_raw + c.custo_mao_obra_un_raw) * (1 + (c.margem_lucro_desejada / 100.0))) AS preco_sugerido_raw
+    ((c.custo_insumos_un_raw + c.custo_fixo_un_raw + c.custo_gas_un_raw + c.custo_mao_obra_un_raw) * (1 + (c.markup_padrao_percentual / 100.0))) AS preco_sugerido_raw
   FROM calculado c
+),
+com_liquido AS (
+  SELECT
+    f.*,
+    (COALESCE(f.preco_venda_real, f.preco_sugerido_raw) * (1 - (f.taxa_cartao_percentual / 100.0))) AS receita_liquida_raw
+  FROM final f
 )
 SELECT
-  f.id,
-  f.user_id,
-  f.nome,
-  f.descricao,
-  f.categoria,
-  f.rendimento,
-  f.rendimento_esperado,
-  f.unidade_rendimento,
-  f.requer_fogo,
-  f.tempo_preparo_horas,
-  f.margem_lucro_desejada,
-  f.preco_venda_real,
-  f.mao_obra_manual_un AS custo_mao_obra_unidade_manual,
-  f.ativo,
-  ROUND(f.custo_fixo_hora, 4) AS custo_fixo_hora,
-  ROUND(f.custo_mao_obra_hora, 4) AS custo_mao_obra_hora,
-  ROUND(f.custo_insumos_total, 2) AS custo_insumos_total,
-  ROUND(f.custo_total_un_raw * f.rendimento, 2) AS custo_total,
-  ROUND(f.custo_insumos_un_raw, 4) AS custo_insumos_unidade,
-  ROUND(f.custo_fixo_un_raw, 4) AS custo_fixo_unidade,
-  ROUND(f.custo_gas_un_raw, 4) AS custo_gas_unidade,
-  ROUND(f.custo_mao_obra_un_raw, 4) AS custo_mao_obra_unidade,
-  ROUND(f.custo_tempo_un_raw, 4) AS custo_tempo_unidade,
-  ROUND(f.custo_total_un_raw, 4) AS custo_total_unitario,
-  ROUND(f.custo_total_un_raw, 4) AS custo_unitario,
-  ROUND(f.preco_sugerido_raw, 2) AS preco_sugerido_venda,
-  ROUND(COALESCE(f.preco_venda_real, f.preco_sugerido_raw) - f.custo_total_un_raw, 2) AS lucro_liquido_unidade,
+  l.id,
+  l.user_id,
+  l.nome,
+  l.descricao,
+  l.categoria,
+  l.rendimento,
+  l.rendimento_esperado,
+  l.unidade_rendimento,
+  l.requer_fogo,
+  l.tempo_preparo_horas,
+  l.margem_lucro_desejada,
+  l.preco_venda_real,
+  l.mao_obra_manual_un AS custo_mao_obra_unidade_manual,
+  l.ativo,
+  ROUND(l.custo_fixo_hora, 4) AS custo_fixo_hora,
+  ROUND(l.valor_hora_mao_obra, 4) AS custo_mao_obra_hora,
+  ROUND(l.custo_insumos_total, 2) AS custo_insumos_total,
+  ROUND(l.custo_total_un_raw * l.rendimento, 2) AS custo_total,
+  ROUND(l.custo_insumos_un_raw, 4) AS custo_insumos_unidade,
+  ROUND(l.custo_fixo_un_raw, 4) AS custo_fixo_unidade,
+  ROUND(l.custo_gas_un_raw, 4) AS custo_gas_unidade,
+  ROUND(l.custo_mao_obra_un_raw, 4) AS custo_mao_obra_unidade,
+  ROUND(l.custo_tempo_un_raw, 4) AS custo_tempo_unidade,
+  ROUND(l.custo_total_un_raw, 4) AS custo_total_unitario,
+  ROUND(l.custo_total_un_raw, 4) AS custo_unitario,
+  ROUND(l.preco_sugerido_raw, 2) AS preco_sugerido_venda,
+  ROUND(l.receita_liquida_raw, 4) AS receita_liquida_unidade,
+  ROUND(l.receita_liquida_raw - l.custo_total_un_raw, 2) AS lucro_liquido_unidade,
   CASE
-    WHEN COALESCE(f.preco_venda_real, f.preco_sugerido_raw) > 0 THEN
-      ROUND(((COALESCE(f.preco_venda_real, f.preco_sugerido_raw) - f.custo_total_un_raw) / COALESCE(f.preco_venda_real, f.preco_sugerido_raw)) * 100.0, 2)
+    WHEN l.receita_liquida_raw > 0 THEN
+      ROUND(((l.receita_liquida_raw - l.custo_total_un_raw) / l.receita_liquida_raw) * 100.0, 2)
     ELSE 0.00
   END AS porcentagem_lucro_real,
-  f.created_at,
-  f.updated_at
-FROM final f;
+  l.created_at,
+  l.updated_at
+FROM com_liquido l;
 
 -- ============================================================================
 -- VIEW: vw_estoque_freezer
@@ -891,6 +910,55 @@ CREATE POLICY "configuracoes_negocio_update_auth" ON public.configuracoes_negoci
   FOR UPDATE TO authenticated
   USING (id = 1)
   WITH CHECK (id = 1);
+
+-- Políticas: compras_insumos
+CREATE TABLE IF NOT EXISTS public.compras_insumos (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL DEFAULT auth.uid() REFERENCES auth.users(id) ON DELETE CASCADE,
+  insumo_id UUID NOT NULL REFERENCES public.insumos(id) ON DELETE CASCADE,
+  data_compra DATE NOT NULL DEFAULT CURRENT_DATE,
+  quantidade_comprada NUMERIC(12, 4) NOT NULL CHECK (quantidade_comprada > 0),
+  valor_pago NUMERIC(12, 2) NOT NULL CHECK (valor_pago >= 0),
+  custo_unitario_compra NUMERIC(14, 6) GENERATED ALWAYS AS (
+    ROUND((valor_pago / quantidade_comprada)::NUMERIC, 6)
+  ) STORED,
+  observacoes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_compras_insumos_user_id ON public.compras_insumos(user_id);
+CREATE INDEX IF NOT EXISTS idx_compras_insumos_insumo_id ON public.compras_insumos(insumo_id);
+CREATE INDEX IF NOT EXISTS idx_compras_insumos_data ON public.compras_insumos(user_id, data_compra DESC);
+
+DROP TRIGGER IF EXISTS set_compras_insumos_updated_at ON public.compras_insumos;
+CREATE TRIGGER set_compras_insumos_updated_at
+  BEFORE UPDATE ON public.compras_insumos
+  FOR EACH ROW
+  EXECUTE FUNCTION public.handle_updated_at();
+
+ALTER TABLE public.compras_insumos ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "compras_insumos_select_own" ON public.compras_insumos;
+CREATE POLICY "compras_insumos_select_own" ON public.compras_insumos
+  FOR SELECT TO authenticated
+  USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "compras_insumos_insert_own" ON public.compras_insumos;
+CREATE POLICY "compras_insumos_insert_own" ON public.compras_insumos
+  FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "compras_insumos_update_own" ON public.compras_insumos;
+CREATE POLICY "compras_insumos_update_own" ON public.compras_insumos
+  FOR UPDATE TO authenticated
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "compras_insumos_delete_own" ON public.compras_insumos;
+CREATE POLICY "compras_insumos_delete_own" ON public.compras_insumos
+  FOR DELETE TO authenticated
+  USING (auth.uid() = user_id);
 
 -- Políticas: configuracoes_globais (registro único id = 1)
 DROP POLICY IF EXISTS "configuracoes_globais_select_auth" ON public.configuracoes_globais;

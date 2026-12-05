@@ -26,6 +26,8 @@ import {
   ChevronUp,
   AlertTriangle,
   CheckCircle2,
+  ArrowRight,
+  PackageMinus,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type {
@@ -49,6 +51,7 @@ import {
   calculateGlobalCosts,
   calculateProductionBatch,
   DEFAULT_GLOBAL_CONFIG,
+  getStockStatus,
   isPackagingInsumo,
   type GlobalCostInputs,
 } from '@/utils/pricing';
@@ -63,6 +66,16 @@ interface RecipeCostBreakdown {
   custoEmbalagemUnidade: number; // Soma do custo unitário das embalagens da receita
 }
 
+interface RecipeIngredientStockItem {
+  insumo_id: string;
+  nome: string;
+  unidade: string;
+  quantidade_usada: number;
+  estoque_atual: number;
+  conteudo_embalagem: number;
+  isPackaging: boolean;
+}
+
 interface LoteFormState {
   data_producao: string;
   receita_id: string;
@@ -75,6 +88,7 @@ interface LoteFormState {
   status: StatusProducao;
   observacoes: string;
   lancar_financeiro: boolean;
+  dar_baixa_estoque: boolean;
 }
 
 const emptyForm: LoteFormState = {
@@ -88,6 +102,7 @@ const emptyForm: LoteFormState = {
   status: 'concluido',
   observacoes: '',
   lancar_financeiro: false,
+  dar_baixa_estoque: true,
 };
 
 function parseNum(value: string): number {
@@ -100,6 +115,9 @@ export default function ProducaoPage() {
   const [receitas, setReceitas] = useState<ReceitaComCusto[]>([]);
   const [recipeCostsMap, setRecipeCostsMap] = useState<
     Record<string, RecipeCostBreakdown>
+  >({});
+  const [recipeIngredientsMap, setRecipeIngredientsMap] = useState<
+    Record<string, RecipeIngredientStockItem[]>
   >({});
   const [fallbackPackagingUnit, setFallbackPackagingUnit] = useState<number>(0);
   const [globalConfig, setGlobalConfig] = useState<GlobalCostInputs>(
@@ -141,7 +159,9 @@ export default function ProducaoPage() {
               .order('nome', { ascending: true }),
             supabase
               .from('receita_ingredientes')
-              .select('receita_id, quantidade_usada, insumos(id, nome, unidade, custo_unitario)'),
+              .select(
+                'receita_id, insumo_id, quantidade_usada, insumos(id, nome, unidade, custo_unitario, estoque_atual, conteudo_embalagem)'
+              ),
             supabase
               .from('configuracoes_globais')
               .select('*')
@@ -185,6 +205,21 @@ export default function ProducaoPage() {
                 horas_trabalhadas_dia: Number(
                   loadedGlobal.horas_trabalhadas_dia
                 ),
+                valor_hora_mao_obra: Number(
+                  loadedGlobal.valor_hora_mao_obra ?? 1
+                ),
+                lucro_minimo_percentual: Number(
+                  loadedGlobal.lucro_minimo_percentual ?? 20
+                ),
+                taxa_cartao_percentual: Number(
+                  loadedGlobal.taxa_cartao_percentual ?? 4
+                ),
+                margem_perdas_percentual: Number(
+                  loadedGlobal.margem_perdas_percentual ?? 5
+                ),
+                markup_padrao_percentual: Number(
+                  loadedGlobal.markup_padrao_percentual ?? 100
+                ),
               }
             : DEFAULT_GLOBAL_CONFIG;
           setGlobalConfig(activeGlobal);
@@ -202,7 +237,9 @@ export default function ProducaoPage() {
           setFallbackPackagingUnit(defaultPackUnit);
 
           // Separa por receita: Custo de Insumos do Lote (fixo) vs Embalagem por Unidade
+          // e guarda a ficha de ingredientes com saldo de estoque para baixa automática
           const breakdownMap: Record<string, RecipeCostBreakdown> = {};
+          const ingStockMap: Record<string, RecipeIngredientStockItem[]> = {};
           for (const row of (ingRes.data as unknown as ReceitaIngrediente[]) ??
             []) {
             const ins = row.insumos;
@@ -213,7 +250,22 @@ export default function ProducaoPage() {
                 custoEmbalagemUnidade: 0,
               };
             }
-            if (isPackagingInsumo(ins)) {
+            if (!ingStockMap[row.receita_id]) {
+              ingStockMap[row.receita_id] = [];
+            }
+
+            const packaging = isPackagingInsumo(ins);
+            ingStockMap[row.receita_id].push({
+              insumo_id: row.insumo_id || ins.id,
+              nome: ins.nome,
+              unidade: ins.unidade,
+              quantidade_usada: Number(row.quantidade_usada),
+              estoque_atual: Number(ins.estoque_atual ?? 0),
+              conteudo_embalagem: Number(ins.conteudo_embalagem ?? 0),
+              isPackaging: packaging,
+            });
+
+            if (packaging) {
               breakdownMap[row.receita_id].custoEmbalagemUnidade += Number(
                 ins.custo_unitario
               );
@@ -223,6 +275,7 @@ export default function ProducaoPage() {
             }
           }
           setRecipeCostsMap(breakdownMap);
+          setRecipeIngredientsMap(ingStockMap);
 
           if (!formInitialized) {
             const first = loadedReceitas[0];
@@ -241,6 +294,7 @@ export default function ProducaoPage() {
               status: 'concluido',
               observacoes: '',
               lancar_financeiro: false,
+              dar_baixa_estoque: true,
             });
             setFormInitialized(true);
           }
@@ -354,6 +408,89 @@ export default function ProducaoPage() {
     qtdRealNum,
   ]);
 
+  // Cálculo de referência no rendimento esperado para evidenciar o ganho/perda unitário (FASE 5)
+  const expectedBatchCalc = useMemo(() => {
+    if (rendimentoEsperado <= 0) return null;
+    const custoInsumosLote =
+      form.custo_insumos_override.trim() !== ''
+        ? parseNum(form.custo_insumos_override)
+        : baseCustoInsumosLote;
+    const custoEmbalagemUnidade =
+      form.custo_embalagem_override.trim() !== ''
+        ? parseNum(form.custo_embalagem_override)
+        : baseCustoEmbalagemUn;
+    const precoVendaRealUnitario =
+      form.preco_venda_override.trim() !== ''
+        ? parseNum(form.preco_venda_override)
+        : basePrecoVendaReal;
+
+    return calculateProductionBatch({
+      custoInsumosLote,
+      custoEmbalagemUnidade,
+      custoFixoUnitario: globalSummary.custoFixoUnitario,
+      requerFogo: Boolean(selectedRecipe?.requer_fogo),
+      custoGasPorLote: globalSummary.custoGasPorLote,
+      maoDeObraUnitaria: baseMaoDeObraUn,
+      quantidadeRealProduzida: rendimentoEsperado,
+      precoVendaRealUnitario,
+    });
+  }, [
+    rendimentoEsperado,
+    form.custo_insumos_override,
+    form.custo_embalagem_override,
+    form.preco_venda_override,
+    baseCustoInsumosLote,
+    baseCustoEmbalagemUn,
+    basePrecoVendaReal,
+    baseMaoDeObraUn,
+    globalSummary.custoFixoUnitario,
+    globalSummary.custoGasPorLote,
+    selectedRecipe?.requer_fogo,
+  ]);
+
+  const custoUnitarioDiff =
+    expectedBatchCalc && qtdRealNum > 0
+      ? batchCalc.custoUnitarioReal - expectedBatchCalc.custoUnitarioReal
+      : 0;
+
+  // Prévia em tempo real da baixa automática de estoque por ingrediente (FASE 2)
+  const stockDeductionPreview = useMemo(() => {
+    const items = form.receita_id
+      ? recipeIngredientsMap[form.receita_id] ?? []
+      : [];
+    return items.map((ing) => {
+      const perUnitPack =
+        rendimentoEsperado > 0 ? ing.quantidade_usada / rendimentoEsperado : 1;
+      const qtdDescontar = ing.isPackaging
+        ? qtdRealNum > 0
+          ? Math.round(perUnitPack * qtdRealNum * 10000) / 10000
+          : 0
+        : Math.round(ing.quantidade_usada * 10000) / 10000;
+
+      const estoqueDepois =
+        Math.round((ing.estoque_atual - qtdDescontar) * 10000) / 10000;
+      const statusDepois = getStockStatus({
+        estoque_atual: estoqueDepois,
+        conteudo_embalagem: ing.conteudo_embalagem,
+      });
+
+      return {
+        ...ing,
+        qtdDescontar,
+        estoqueDepois,
+        statusDepois,
+      };
+    });
+  }, [form.receita_id, recipeIngredientsMap, rendimentoEsperado, qtdRealNum]);
+
+  const stockAlertsCount = useMemo(
+    () =>
+      stockDeductionPreview.filter(
+        (i) => i.statusDepois.status !== 'saudavel'
+      ).length,
+    [stockDeductionPreview]
+  );
+
   const filteredLotes = useMemo(() => {
     const q = search.trim().toLowerCase();
     return lotes.filter((item) => {
@@ -414,6 +551,7 @@ export default function ProducaoPage() {
       status: 'concluido',
       observacoes: '',
       lancar_financeiro: false,
+      dar_baixa_estoque: true,
     });
   }
 
@@ -437,6 +575,7 @@ export default function ProducaoPage() {
       status: item.status,
       observacoes: item.observacoes ?? '',
       lancar_financeiro: false,
+      dar_baixa_estoque: false,
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -544,11 +683,73 @@ export default function ProducaoPage() {
           if (finError) throw finError;
         }
 
+        // FASE 2: Baixa automática do estoque de insumos usados neste lote
+        let baixadosCount = 0;
+        let alertasPosBaixa = 0;
+        if (
+          form.dar_baixa_estoque &&
+          form.status !== 'cancelado' &&
+          stockDeductionPreview.length > 0
+        ) {
+          const deductionByInsumo = new Map<string, number>();
+          for (const item of stockDeductionPreview) {
+            if (item.qtdDescontar <= 0) continue;
+            deductionByInsumo.set(
+              item.insumo_id,
+              (deductionByInsumo.get(item.insumo_id) ?? 0) + item.qtdDescontar
+            );
+          }
+
+          const insumoIds = Array.from(deductionByInsumo.keys());
+          if (insumoIds.length > 0) {
+            const { data: freshInsumos, error: freshErr } = await supabase
+              .from('insumos')
+              .select('id, estoque_atual, conteudo_embalagem, estoque_minimo')
+              .in('id', insumoIds);
+            if (freshErr) throw freshErr;
+
+            const updates = (freshInsumos ?? []).map((row) => {
+              const descontar = deductionByInsumo.get(row.id) ?? 0;
+              const novoEstoque =
+                Math.round((Number(row.estoque_atual) - descontar) * 10000) /
+                10000;
+              const statusPos = getStockStatus({
+                estoque_atual: novoEstoque,
+                conteudo_embalagem: Number(row.conteudo_embalagem),
+                estoque_minimo: Number(row.estoque_minimo),
+              });
+              if (statusPos.status !== 'saudavel') {
+                alertasPosBaixa += 1;
+              }
+              return supabase
+                .from('insumos')
+                .update({ estoque_atual: novoEstoque })
+                .eq('id', row.id);
+            });
+
+            const updateResults = await Promise.all(updates);
+            const firstErr = updateResults.find((r) => r.error)?.error;
+            if (firstErr) throw firstErr;
+            baixadosCount = updates.length;
+          }
+        }
+
+        const stockSummaryMsg =
+          baixadosCount > 0
+            ? ` Estoque baixado em ${baixadosCount} insumo(s)${
+                alertasPosBaixa > 0
+                  ? ` (${alertasPosBaixa} em alerta de reposição)`
+                  : ''
+              }.`
+            : '';
+
         setFeedback({
           type: 'success',
-          message: `Lote "${payload.lote}" salvo e congelado! Lucro real do lote: ${formatCurrency(
+          message: `Lote "${payload.lote}" salvo e congelado! Custo unitário real: ${formatCurrency(
+            batchCalc.custoUnitarioReal
+          )}/un • Lucro real: ${formatCurrency(
             batchCalc.lucroRealLote
-          )} (${formatPercent(batchCalc.margemRealLotePct)}).`,
+          )} (${formatPercent(batchCalc.margemRealLotePct)}).${stockSummaryMsg}`,
         });
       }
 
@@ -792,33 +993,119 @@ export default function ProducaoPage() {
               </div>
             </div>
 
-            {/* Indicador visual de variação de rendimento */}
+            {/* Indicador visual de variação de rendimento (FASE 5) */}
             {selectedRecipe && qtdRealNum > 0 && variacaoRendimento !== 0 && (
               <div
-                className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold border ${
+                className={`flex items-start gap-2.5 px-3.5 py-3 rounded-xl text-xs font-bold border ${
                   variacaoRendimento > 0
                     ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                     : 'bg-amber-50 border-amber-200 text-amber-900'
                 }`}
               >
                 {variacaoRendimento > 0 ? (
-                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 mt-0.5" />
                 ) : (
-                  <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
                 )}
                 <span>
                   {variacaoRendimento > 0
                     ? `Rendeu +${formatNumber(
                         variacaoRendimento
-                      )} unidade(s) acima do esperado (${formatNumber(
+                      )} un acima do esperado (${formatNumber(
                         rendimentoEsperado
-                      )} un) — seu custo unitário caiu!`
+                      )} un) — custo unitário caiu ${formatCurrency(
+                        Math.abs(custoUnitarioDiff)
+                      )}/un (de ${formatCurrency(
+                        expectedBatchCalc?.custoUnitarioReal ?? 0
+                      )} para ${formatCurrency(
+                        batchCalc.custoUnitarioReal
+                      )}), aumentando seu lucro!`
                     : `Rendeu ${formatNumber(
                         Math.abs(variacaoRendimento)
-                      )} unidade(s) abaixo do esperado (${formatNumber(
+                      )} un abaixo do esperado (${formatNumber(
                         rendimentoEsperado
-                      )} un) — custo unitário recalculado automaticamente.`}
+                      )} un) — custo unitário subiu ${formatCurrency(
+                        Math.abs(custoUnitarioDiff)
+                      )}/un (de ${formatCurrency(
+                        expectedBatchCalc?.custoUnitarioReal ?? 0
+                      )} para ${formatCurrency(batchCalc.custoUnitarioReal)}).`}
                 </span>
+              </div>
+            )}
+
+            {/* Prévia da Baixa Automática de Estoque (FASE 2) */}
+            {!editing && selectedRecipe && stockDeductionPreview.length > 0 && (
+              <div className="rounded-xl border border-[#e8dfd4] bg-[#fcfaf7] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 text-xs font-extrabold text-[#2b1b17] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.dar_baixa_estoque}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          dar_baixa_estoque: e.target.checked,
+                        })
+                      }
+                      className="w-4 h-4 accent-brand rounded"
+                    />
+                    <PackageMinus className="w-4 h-4 text-brand" />
+                    <span>Baixa Automática de Estoque ao Salvar</span>
+                  </label>
+                  {form.dar_baixa_estoque && stockAlertsCount > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-extrabold">
+                      <AlertTriangle className="w-3 h-3" />
+                      {stockAlertsCount} alerta(s) pós-lote
+                    </span>
+                  )}
+                </div>
+
+                {form.dar_baixa_estoque && (
+                  <div className="max-h-44 overflow-y-auto divide-y divide-[#efe6dc] pr-1">
+                    {stockDeductionPreview.map((ing) => {
+                      const isUrgent = ing.statusDepois.status === 'urgente';
+                      const isLow = ing.statusDepois.status === 'baixo';
+                      return (
+                        <div
+                          key={ing.insumo_id}
+                          className="py-1.5 flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold text-[#2b1b17] truncate">
+                              {ing.nome}
+                              {ing.isPackaging && (
+                                <span className="ml-1.5 text-[10px] font-bold text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded">
+                                  embalagem
+                                </span>
+                              )}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-bold text-red-600">
+                              −{formatNumber(ing.qtdDescontar, 2)} {ing.unidade}
+                            </span>
+                            <span className="text-[#8c766d] inline-flex items-center gap-1 text-[11px]">
+                              <span>{formatNumber(ing.estoque_atual, 1)}</span>
+                              <ArrowRight className="w-3 h-3" />
+                              <span
+                                className={`font-extrabold ${
+                                  isUrgent
+                                    ? 'text-red-700'
+                                    : isLow
+                                    ? 'text-amber-700'
+                                    : 'text-emerald-700'
+                                }`}
+                              >
+                                {formatNumber(ing.estoqueDepois, 1)}{' '}
+                                {ing.unidade}
+                              </span>
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1061,6 +1348,21 @@ export default function ProducaoPage() {
                 </p>
                 <p className="text-lg font-extrabold text-brand mt-1">
                   {formatCurrency(batchCalc.custoUnitarioReal)}
+                </p>
+                <p className="text-[10px] font-semibold text-[#8c766d] mt-0.5">
+                  Total ÷ {formatNumber(qtdRealNum)} un
+                  {Math.abs(custoUnitarioDiff) >= 0.005 && (
+                    <span
+                      className={`ml-1 font-extrabold ${
+                        custoUnitarioDiff < 0
+                          ? 'text-emerald-700'
+                          : 'text-amber-700'
+                      }`}
+                    >
+                      ({custoUnitarioDiff < 0 ? '−' : '+'}
+                      {formatCurrency(Math.abs(custoUnitarioDiff))})
+                    </span>
+                  )}
                 </p>
               </div>
               <div className="p-4">
