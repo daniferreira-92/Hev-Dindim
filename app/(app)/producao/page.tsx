@@ -75,7 +75,6 @@ interface BatchCartRow {
   receita_id: string;
   quantidade_real: string;
   custo_insumos: string;
-  custo_embalagem: string;
   preco_venda: string;
 }
 
@@ -278,10 +277,6 @@ export default function ProducaoPage() {
               const insLote = bd
                 ? bd.custoInsumosLote
                 : Number(first.custo_insumos_total ?? 0);
-              const embUn =
-                bd && bd.custoEmbalagemUnidade > 0
-                  ? bd.custoEmbalagemUnidade
-                  : defaultPackUnit;
               const preco =
                 first.preco_venda_real !== null &&
                 Number(first.preco_venda_real) > 0
@@ -297,7 +292,6 @@ export default function ProducaoPage() {
                   receita_id: first.id,
                   quantidade_real: String(rend),
                   custo_insumos: insLote.toFixed(2),
-                  custo_embalagem: embUn.toFixed(4),
                   preco_venda: preco.toFixed(2),
                 },
               ]);
@@ -349,7 +343,6 @@ export default function ProducaoPage() {
         receita_id: '',
         quantidade_real: '',
         custo_insumos: '0.00',
-        custo_embalagem: fallbackPackagingUnit.toFixed(4),
         preco_venda: '0.00',
       };
     }
@@ -357,10 +350,6 @@ export default function ProducaoPage() {
     const insLote = bd
       ? bd.custoInsumosLote
       : Number(recipe.custo_insumos_total ?? 0);
-    const embUn =
-      bd && bd.custoEmbalagemUnidade > 0
-        ? bd.custoEmbalagemUnidade
-        : fallbackPackagingUnit;
     const preco =
       recipe.preco_venda_real !== null && Number(recipe.preco_venda_real) > 0
         ? Number(recipe.preco_venda_real)
@@ -372,7 +361,6 @@ export default function ProducaoPage() {
       receita_id: recipe.id,
       quantidade_real: String(rend),
       custo_insumos: insLote.toFixed(2),
-      custo_embalagem: embUn.toFixed(4),
       preco_venda: preco.toFixed(2),
     };
   }
@@ -423,7 +411,13 @@ export default function ProducaoPage() {
         : 0;
       const qtdReal = parseNum(row.quantidade_real);
       const custoInsumosLote = parseNum(row.custo_insumos);
-      const custoEmbalagemUnidade = parseNum(row.custo_embalagem);
+      const bd = row.receita_id ? recipeCostsMap[row.receita_id] : undefined;
+      const custoEmbalagemUnidade =
+        editing && editing.receita_id === row.receita_id
+          ? Number(editing.custo_embalagem_unidade || 0)
+          : bd && bd.custoEmbalagemUnidade > 0
+          ? bd.custoEmbalagemUnidade
+          : fallbackPackagingUnit;
       const precoVendaRealUnitario = parseNum(row.preco_venda);
       const maoDeObraUn = Number(recipe?.custo_mao_obra_unidade ?? 0);
 
@@ -472,6 +466,9 @@ export default function ProducaoPage() {
   }, [
     rows,
     receitasMap,
+    recipeCostsMap,
+    fallbackPackagingUnit,
+    editing,
     globalSummary.custoFixoUnitario,
     globalSummary.custoGasPorLote,
   ]);
@@ -606,7 +603,6 @@ export default function ProducaoPage() {
         receita_id: item.receita_id,
         quantidade_real: String(item.quantidade_real),
         custo_insumos: Number(item.custo_total_insumos_lote || 0).toFixed(2),
-        custo_embalagem: Number(item.custo_embalagem_unidade || 0).toFixed(4),
         preco_venda: Number(
           item.preco_venda_definido || item.valor_unitario_venda
         ).toFixed(2),
@@ -1005,10 +1001,10 @@ export default function ProducaoPage() {
                       )}
                     </div>
 
-                    {/* Grid de Inputs da Linha */}
+                    {/* Grid de Inputs da Linha (sem input manual de embalagem) */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
                       {/* Sabor */}
-                      <div className="lg:col-span-3">
+                      <div className="lg:col-span-4">
                         <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
                           Sabor *
                         </label>
@@ -1033,9 +1029,9 @@ export default function ProducaoPage() {
                       </div>
 
                       {/* Qtd Esperada (Readonly) */}
-                      <div className="lg:col-span-1">
+                      <div className="lg:col-span-2">
                         <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
-                          Esperada
+                          Qtd Esperada
                         </label>
                         <input
                           type="text"
@@ -1094,28 +1090,6 @@ export default function ProducaoPage() {
                         />
                       </div>
 
-                      {/* Embalagem / un */}
-                      <div className="lg:col-span-2">
-                        <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
-                          Embalagem / un (R$)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.0001"
-                          min="0"
-                          required
-                          value={item.row.custo_embalagem}
-                          onChange={(e) =>
-                            handleChangeRowField(
-                              item.row.rowKey,
-                              'custo_embalagem',
-                              e.target.value
-                            )
-                          }
-                          className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-white focus:outline-none focus:border-brand text-sm font-semibold text-[#2b1b17]"
-                        />
-                      </div>
-
                       {/* Preço Venda / un */}
                       <div className="lg:col-span-2">
                         <label className="block text-[11px] font-bold text-emerald-700 mb-1">
@@ -1144,14 +1118,14 @@ export default function ProducaoPage() {
                       <div className="flex flex-wrap items-center gap-3 text-[#6e5a53]">
                         <span>
                           Custo Unit. Real:{' '}
-                          <strong className="text-brand">
+                          <strong className="text-brand text-sm">
                             {formatCurrency(item.calc.custoUnitarioReal)}/un
                           </strong>
                         </span>
-                        <span>
-                          Embalagem Total:{' '}
-                          <strong className="text-[#2b1b17]">
-                            {formatCurrency(item.calc.custoEmbalagemTotal)}
+                        <span className="text-[11px] text-[#8c766d]">
+                          Embalagem (calculada na receita):{' '}
+                          <strong className="text-[#54413b]">
+                            {formatCurrency(item.custoEmbalagemUnidade)}/un
                           </strong>
                         </span>
                         <span>
