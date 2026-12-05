@@ -56,13 +56,18 @@ interface InsumoFormState {
   estoque_minimo: string;
 }
 
-interface PurchaseFormState {
+interface PurchaseCartRow {
+  rowKey: string;
   insumo_id: string;
-  data_compra: string;
   quantidade_comprada: string;
   valor_pago: string;
+}
+
+interface PurchaseFormState {
+  data_compra: string;
   observacoes: string;
   lancar_financeiro: boolean;
+  itens: PurchaseCartRow[];
 }
 
 const initialForm: InsumoFormState = {
@@ -77,12 +82,10 @@ const initialForm: InsumoFormState = {
 };
 
 const initialPurchaseForm: PurchaseFormState = {
-  insumo_id: '',
   data_compra: '',
-  quantidade_comprada: '',
-  valor_pago: '',
   observacoes: '',
   lancar_financeiro: false,
+  itens: [],
 };
 
 function parseNum(value: string): number {
@@ -214,38 +217,58 @@ export default function InsumosPage() {
     return preco / conteudo;
   }, [form.conteudo_embalagem, form.preco_embalagem]);
 
-  // Preview dinâmico da compra (novo estoque + novo custo médio ponderado)
-  const selectedPurchaseInsumo = useMemo(
-    () => insumos.find((i) => i.id === purchaseForm.insumo_id) ?? null,
-    [insumos, purchaseForm.insumo_id]
-  );
+  const insumosMap = useMemo(() => {
+    const map = new Map<string, Insumo>();
+    insumos.forEach((i) => map.set(i.id, i));
+    return map;
+  }, [insumos]);
 
-  const purchasePreview = useMemo(() => {
-    if (!selectedPurchaseInsumo) return null;
-    const qtd = parseNum(purchaseForm.quantidade_comprada);
-    const valor = parseNum(purchaseForm.valor_pago);
-    if (qtd <= 0 || valor < 0) return null;
+  // Preview dinâmico de cada linha do carrinho de compras + Valor Total da Nota
+  const purchaseCartPreview = useMemo(() => {
+    const runningMap = new Map<
+      string,
+      { estoque: number; custoUn: number; embalagem: number }
+    >();
 
-    const calc = calculatePurchaseAverageCost({
-      estoqueAtual: Number(selectedPurchaseInsumo.estoque_atual),
-      custoUnitarioAtual: Number(selectedPurchaseInsumo.custo_unitario),
-      conteudoEmbalagem: Number(selectedPurchaseInsumo.conteudo_embalagem),
-      quantidadeComprada: qtd,
-      valorPago: valor,
+    const rows = purchaseForm.itens.map((row) => {
+      const ins = insumosMap.get(row.insumo_id) ?? null;
+      const qtd = parseNum(row.quantidade_comprada);
+      const valor = parseNum(row.valor_pago);
+
+      if (!ins || qtd <= 0 || valor < 0) {
+        return { row, ins, qtd, valor, calc: null };
+      }
+
+      const curr = runningMap.get(ins.id) ?? {
+        estoque: Number(ins.estoque_atual),
+        custoUn: Number(ins.custo_unitario),
+        embalagem: Number(ins.conteudo_embalagem),
+      };
+
+      const calc = calculatePurchaseAverageCost({
+        estoqueAtual: curr.estoque,
+        custoUnitarioAtual: curr.custoUn,
+        conteudoEmbalagem: curr.embalagem,
+        quantidadeComprada: qtd,
+        valorPago: valor,
+      });
+
+      runningMap.set(ins.id, {
+        estoque: calc.novoEstoque,
+        custoUn: calc.novoCustoUnitario,
+        embalagem: curr.embalagem,
+      });
+
+      return { row, ins, qtd, valor, calc, estoqueAntes: curr.estoque, custoAntes: curr.custoUn };
     });
 
-    const newStockStatus = getStockStatus({
-      estoque_atual: calc.novoEstoque,
-      conteudo_embalagem: Number(selectedPurchaseInsumo.conteudo_embalagem),
-      estoque_minimo: Number(selectedPurchaseInsumo.estoque_minimo),
-    });
+    const totalNota = rows.reduce(
+      (sum, r) => sum + (r.valor > 0 ? r.valor : 0),
+      0
+    );
 
-    return { calc, newStockStatus };
-  }, [
-    selectedPurchaseInsumo,
-    purchaseForm.quantidade_comprada,
-    purchaseForm.valor_pago,
-  ]);
+    return { rows, totalNota };
+  }, [purchaseForm.itens, insumosMap]);
 
   function openNewModal() {
     setEditing(null);
@@ -268,26 +291,78 @@ export default function InsumosPage() {
     setModalOpen(true);
   }
 
+  function buildPurchaseRow(target?: Insumo, keySuffix = '1'): PurchaseCartRow {
+    return {
+      rowKey: `compra-${keySuffix}-${Math.random().toString(36).slice(2, 6)}`,
+      insumo_id: target?.id ?? '',
+      quantidade_comprada: target ? String(target.conteudo_embalagem) : '',
+      valor_pago: target ? String(target.preco_embalagem) : '',
+    };
+  }
+
   function openPurchaseModal(preselected?: Insumo) {
     const target = preselected ?? insumos[0];
     setPurchaseForm({
-      insumo_id: target?.id ?? '',
       data_compra: getTodayISO(),
-      quantidade_comprada: target ? String(target.conteudo_embalagem) : '',
-      valor_pago: target ? String(target.preco_embalagem) : '',
       observacoes: '',
       lancar_financeiro: false,
+      itens: [buildPurchaseRow(target, '1')],
     });
     setPurchaseModalOpen(true);
   }
 
-  function handleSelectPurchaseInsumo(insumoId: string) {
-    const found = insumos.find((i) => i.id === insumoId);
+  function handleAddPurchaseRow() {
+    const usedIds = new Set(purchaseForm.itens.map((i) => i.insumo_id));
+    const nextInsumo =
+      insumos.find((i) => !usedIds.has(i.id)) ?? insumos[0];
     setPurchaseForm((prev) => ({
       ...prev,
-      insumo_id: insumoId,
-      quantidade_comprada: found ? String(found.conteudo_embalagem) : '',
-      valor_pago: found ? String(found.preco_embalagem) : '',
+      itens: [
+        ...prev.itens,
+        buildPurchaseRow(nextInsumo, String(prev.itens.length + 1)),
+      ],
+    }));
+  }
+
+  function handleRemovePurchaseRow(rowKey: string) {
+    setPurchaseForm((prev) => ({
+      ...prev,
+      itens:
+        prev.itens.length > 1
+          ? prev.itens.filter((r) => r.rowKey !== rowKey)
+          : prev.itens,
+    }));
+  }
+
+  function handleChangePurchaseRowInsumo(rowKey: string, insumoId: string) {
+    const found = insumosMap.get(insumoId);
+    setPurchaseForm((prev) => ({
+      ...prev,
+      itens: prev.itens.map((r) =>
+        r.rowKey === rowKey
+          ? {
+              ...r,
+              insumo_id: insumoId,
+              quantidade_comprada: found
+                ? String(found.conteudo_embalagem)
+                : '',
+              valor_pago: found ? String(found.preco_embalagem) : '',
+            }
+          : r
+      ),
+    }));
+  }
+
+  function handleChangePurchaseRowField(
+    rowKey: string,
+    field: 'quantidade_comprada' | 'valor_pago',
+    value: string
+  ) {
+    setPurchaseForm((prev) => ({
+      ...prev,
+      itens: prev.itens.map((r) =>
+        r.rowKey === rowKey ? { ...r, [field]: value } : r
+      ),
     }));
   }
 
@@ -369,25 +444,20 @@ export default function InsumosPage() {
     event.preventDefault();
     setFeedback(null);
 
-    if (!selectedPurchaseInsumo) {
-      setFeedback({ type: 'error', message: 'Selecione o insumo comprado.' });
-      return;
-    }
+    const validRows = purchaseForm.itens
+      .map((row) => ({
+        row,
+        insumo: insumosMap.get(row.insumo_id),
+        qtdComprada: parseNum(row.quantidade_comprada),
+        valorPago: parseNum(row.valor_pago),
+      }))
+      .filter((r) => r.insumo && r.qtdComprada > 0 && r.valorPago >= 0);
 
-    const qtdComprada = parseNum(purchaseForm.quantidade_comprada);
-    const valorPago = parseNum(purchaseForm.valor_pago);
-
-    if (qtdComprada <= 0) {
+    if (validRows.length === 0) {
       setFeedback({
         type: 'error',
-        message: 'A quantidade comprada deve ser maior que zero.',
-      });
-      return;
-    }
-    if (valorPago < 0) {
-      setFeedback({
-        type: 'error',
-        message: 'Informe um valor pago válido.',
+        message:
+          'Adicione pelo menos um insumo com quantidade maior que zero.',
       });
       return;
     }
@@ -395,74 +465,132 @@ export default function InsumosPage() {
     setSavingPurchase(true);
     try {
       const supabase = createClient();
+      const dataCompra = purchaseForm.data_compra || getTodayISO();
+      const obsText = purchaseForm.observacoes.trim() || null;
 
-      // Lê o registro mais recente do insumo antes de calcular para evitar saldo desatualizado
-      const { data: freshInsumo, error: fetchErr } = await supabase
+      // Lê os registros mais recentes de todos os insumos envolvidos no carrinho
+      const uniqueIds = Array.from(
+        new Set(validRows.map((r) => r.row.insumo_id))
+      );
+      const { data: freshRows, error: fetchErr } = await supabase
         .from('insumos')
         .select('*')
-        .eq('id', selectedPurchaseInsumo.id)
-        .single();
-      if (fetchErr || !freshInsumo) {
-        throw fetchErr ?? new Error('Insumo não encontrado.');
+        .in('id', uniqueIds);
+      if (fetchErr) throw fetchErr;
+
+      const stateById = new Map<
+        string,
+        {
+          estoque: number;
+          custoUn: number;
+          embalagem: number;
+          precoEmbalagem: number;
+        }
+      >();
+      for (const f of (freshRows as Insumo[]) ?? []) {
+        stateById.set(f.id, {
+          estoque: Number(f.estoque_atual),
+          custoUn: Number(f.custo_unitario),
+          embalagem: Number(f.conteudo_embalagem),
+          precoEmbalagem: Number(f.preco_embalagem),
+        });
       }
 
-      const calc = calculatePurchaseAverageCost({
-        estoqueAtual: Number(freshInsumo.estoque_atual),
-        custoUnitarioAtual: Number(freshInsumo.custo_unitario),
-        conteudoEmbalagem: Number(freshInsumo.conteudo_embalagem),
-        quantidadeComprada: qtdComprada,
-        valorPago,
-      });
+      const comprasPayload: {
+        insumo_id: string;
+        data_compra: string;
+        quantidade_comprada: number;
+        valor_pago: number;
+        observacoes: string | null;
+      }[] = [];
 
-      const dataCompra = purchaseForm.data_compra || getTodayISO();
+      let valorTotalNota = 0;
 
-      // 1. Grava o histórico da compra
+      for (const item of validRows) {
+        const curr = stateById.get(item.row.insumo_id);
+        if (!curr) continue;
+
+        const calc = calculatePurchaseAverageCost({
+          estoqueAtual: curr.estoque,
+          custoUnitarioAtual: curr.custoUn,
+          conteudoEmbalagem: curr.embalagem,
+          quantidadeComprada: item.qtdComprada,
+          valorPago: item.valorPago,
+        });
+
+        stateById.set(item.row.insumo_id, {
+          estoque: calc.novoEstoque,
+          custoUn: calc.novoCustoUnitario,
+          embalagem: curr.embalagem,
+          precoEmbalagem: calc.novoPrecoEmbalagem,
+        });
+
+        comprasPayload.push({
+          insumo_id: item.row.insumo_id,
+          data_compra: dataCompra,
+          quantidade_comprada: Math.round(item.qtdComprada * 10000) / 10000,
+          valor_pago: Math.round(item.valorPago * 100) / 100,
+          observacoes: obsText,
+        });
+
+        valorTotalNota += item.valorPago;
+      }
+
+      // 1. Grava todas as linhas no histórico `compras_insumos`
       const { error: insertCompraErr } = await supabase
         .from('compras_insumos')
-        .insert({
-          insumo_id: selectedPurchaseInsumo.id,
-          data_compra: dataCompra,
-          quantidade_comprada: Math.round(qtdComprada * 10000) / 10000,
-          valor_pago: Math.round(valorPago * 100) / 100,
-          observacoes: purchaseForm.observacoes.trim() || null,
-        });
+        .insert(comprasPayload);
       if (insertCompraErr) throw insertCompraErr;
 
-      // 2. Atualiza estoque_atual e preco_embalagem (atualiza custo_unitario médio automaticamente)
-      const { error: updateInsumoErr } = await supabase
-        .from('insumos')
-        .update({
-          estoque_atual: calc.novoEstoque,
-          preco_embalagem: calc.novoPrecoEmbalagem,
-        })
-        .eq('id', selectedPurchaseInsumo.id);
-      if (updateInsumoErr) throw updateInsumoErr;
+      // 2. Atualiza estoque_atual e preco_embalagem (custo médio) de cada insumo
+      const updatePromises = Array.from(stateById.entries()).map(([id, st]) =>
+        supabase
+          .from('insumos')
+          .update({
+            estoque_atual: st.estoque,
+            preco_embalagem: st.precoEmbalagem,
+          })
+          .eq('id', id)
+      );
+      const updateResults = await Promise.all(updatePromises);
+      const firstUpdateErr = updateResults.find((r) => r.error)?.error;
+      if (firstUpdateErr) throw firstUpdateErr;
 
-      // 3. Opcionalmente lança a despesa no Financeiro
-      if (purchaseForm.lancar_financeiro && valorPago > 0) {
+      // 3. Opcionalmente lança o VALOR TOTAL DA NOTA como despesa única no Financeiro
+      const totalArredondado = Math.round(valorTotalNota * 100) / 100;
+      if (purchaseForm.lancar_financeiro && totalArredondado > 0) {
+        const nomesResumo = validRows
+          .slice(0, 3)
+          .map((r) => r.insumo?.nome ?? 'Insumo')
+          .join(', ');
+        const extraSuffix =
+          validRows.length > 3 ? ` (+${validRows.length - 3})` : '';
+
         const { error: finErr } = await supabase.from('financeiro').insert({
           data_lancamento: dataCompra,
           tipo: 'despesa',
           categoria: 'Compra de Insumos',
-          descricao: `Compra: ${selectedPurchaseInsumo.nome} (${formatNumber(
-            qtdComprada,
-            2
-          )} ${selectedPurchaseInsumo.unidade})`,
-          valor: Math.round(valorPago * 100) / 100,
+          descricao: `Compra (${validRows.length} ${
+            validRows.length === 1 ? 'item' : 'itens'
+          }): ${nomesResumo}${extraSuffix}`,
+          valor: totalArredondado,
           status: 'pago',
-          observacoes: purchaseForm.observacoes.trim() || null,
+          observacoes: obsText,
         });
         if (finErr) throw finErr;
       }
 
       setFeedback({
         type: 'success',
-        message: `Compra registrada! "${selectedPurchaseInsumo.nome}" agora tem ${formatNumber(
-          calc.novoEstoque,
-          2
-        )} ${selectedPurchaseInsumo.unidade} em estoque e custo médio atualizado para ${formatUnitCost(
-          calc.novoCustoUnitario
-        )}/${selectedPurchaseInsumo.unidade}.`,
+        message: `Compra registrada com sucesso! ${validRows.length} ${
+          validRows.length === 1 ? 'insumo somado' : 'insumos somados'
+        } ao estoque (Total da nota: ${formatCurrency(
+          totalArredondado
+        )}) e custos médios atualizados.${
+          purchaseForm.lancar_financeiro && totalArredondado > 0
+            ? ' Despesa total lançada no Financeiro.'
+            : ''
+        }`,
       });
 
       setPurchaseModalOpen(false);
@@ -954,79 +1082,19 @@ export default function InsumosPage() {
         </div>
       )}
 
-      {/* Modal Registrar Compra (FASE 3) */}
+      {/* Modal Registrar Compra Múltipla (Carrinho de Compras - FASE 4) */}
       <Modal
         open={purchaseModalOpen}
         onClose={() => setPurchaseModalOpen(false)}
-        title="Registrar Compra de Insumo"
-        subtitle="Soma a quantidade ao estoque atual e atualiza automaticamente o custo médio ponderado."
+        title="Registrar Compra de Insumos (Carrinho)"
+        subtitle="Adicione vários itens da mesma nota para somar ao estoque e atualizar o custo médio de todos de uma vez."
+        maxWidthClass="max-w-3xl"
       >
         <form onSubmit={handleSavePurchase} className="space-y-4">
-          <div>
-            <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-              Qual Insumo? *
-            </label>
-            <select
-              required
-              value={purchaseForm.insumo_id}
-              onChange={(e) => handleSelectPurchaseInsumo(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/25 focus:border-emerald-600 text-sm font-semibold text-[#2b1b17]"
-            >
-              <option value="">Selecione um insumo...</option>
-              {insumos.map((ins) => (
-                <option key={ins.id} value={ins.id}>
-                  {ins.nome} — Estoque atual:{' '}
-                  {formatNumber(ins.estoque_atual, 2)} {ins.unidade}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {/* Cabeçalho da Nota: Data + Local/Observação */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-3 border-b border-[#f0e7dd]">
             <div>
-              <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-                Quantidade ({selectedPurchaseInsumo?.unidade ?? 'un'}) *
-              </label>
-              <input
-                type="number"
-                step="any"
-                min="0.0001"
-                required
-                value={purchaseForm.quantidade_comprada}
-                onChange={(e) =>
-                  setPurchaseForm({
-                    ...purchaseForm,
-                    quantidade_comprada: e.target.value,
-                  })
-                }
-                placeholder="Ex: 1000"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/25 focus:border-emerald-600 text-sm font-bold"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-                Valor Pago (R$) *
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                required
-                value={purchaseForm.valor_pago}
-                onChange={(e) =>
-                  setPurchaseForm({
-                    ...purchaseForm,
-                    valor_pago: e.target.value,
-                  })
-                }
-                placeholder="Ex: 29.90"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/25 focus:border-emerald-600 text-sm font-bold"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
+              <label className="block text-xs font-bold text-[#2b1b17] mb-1">
                 Data da Compra *
               </label>
               <input
@@ -1039,123 +1107,229 @@ export default function InsumosPage() {
                     data_compra: e.target.value,
                   })
                 }
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/25 focus:border-emerald-600 text-sm font-semibold"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-emerald-600 text-sm font-semibold"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#2b1b17] mb-1">
+                Mercado / Observação (opcional)
+              </label>
+              <input
+                type="text"
+                value={purchaseForm.observacoes}
+                onChange={(e) =>
+                  setPurchaseForm({
+                    ...purchaseForm,
+                    observacoes: e.target.value,
+                  })
+                }
+                placeholder="Ex: Atacadão, Assaí, compras da semana..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-emerald-600 text-sm"
               />
             </div>
           </div>
 
-          {/* Atalhos rápidos de quantidade por embalagem */}
-          {selectedPurchaseInsumo && (
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-[#8c766d] font-semibold">
-                Atalho embalagem:
-              </span>
-              {[1, 2, 3].map((mult) => {
-                const qty =
-                  Number(selectedPurchaseInsumo.conteudo_embalagem) * mult;
-                return (
-                  <button
-                    key={mult}
-                    type="button"
-                    onClick={() =>
-                      setPurchaseForm((prev) => ({
-                        ...prev,
-                        quantidade_comprada: String(qty),
-                      }))
-                    }
-                    className="px-2.5 py-1 rounded-lg bg-[#f5efe8] hover:bg-brand-soft hover:text-brand text-[#54413b] font-bold transition-colors cursor-pointer"
-                  >
-                    {mult}x ({formatNumber(qty, 2)}{' '}
-                    {selectedPurchaseInsumo.unidade})
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Preview em tempo real do novo estoque e custo médio */}
-          {selectedPurchaseInsumo && purchasePreview && (
-            <div className="p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200 space-y-2.5">
-              <p className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-800">
-                Prévia após registrar esta compra
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div className="p-3 rounded-xl bg-white border border-emerald-200/80">
-                  <span className="text-[10px] font-bold uppercase text-[#8c766d] block">
-                    Estoque Atualizado
-                  </span>
-                  <div className="flex items-center gap-1.5 mt-1 font-extrabold text-[#2b1b17]">
-                    <span className="text-[#8c766d]">
-                      {formatNumber(selectedPurchaseInsumo.estoque_atual, 2)}
+          {/* Lista de Itens da Compra */}
+          <div className="space-y-3">
+            {purchaseCartPreview.rows.map((entry, idx) => {
+              const ins = entry.ins;
+              return (
+                <div
+                  key={entry.row.rowKey}
+                  className="p-3.5 rounded-2xl border border-[#e8dfd4] bg-[#fcfaf7] space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">
+                      Item #{idx + 1}
                     </span>
-                    <ArrowRight className="w-3.5 h-3.5 text-emerald-600" />
-                    <span className="text-emerald-700 text-sm">
-                      {formatNumber(purchasePreview.calc.novoEstoque, 2)}{' '}
-                      {selectedPurchaseInsumo.unidade}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {ins && (
+                        <div className="flex items-center gap-1">
+                          {[1, 2].map((mult) => {
+                            const qty = Number(ins.conteudo_embalagem) * mult;
+                            return (
+                              <button
+                                key={mult}
+                                type="button"
+                                onClick={() =>
+                                  handleChangePurchaseRowField(
+                                    entry.row.rowKey,
+                                    'quantidade_comprada',
+                                    String(qty)
+                                  )
+                                }
+                                className="px-2 py-0.5 rounded-md bg-white hover:bg-emerald-50 border border-[#e2d6c8] text-[10px] font-bold text-[#54413b] hover:text-emerald-700 cursor-pointer"
+                              >
+                                {mult}x ({formatNumber(qty, 0)} {ins.unidade})
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {purchaseForm.itens.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleRemovePurchaseRow(entry.row.rowKey)
+                          }
+                          className="p-1 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer"
+                          title="Remover item"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
 
-                <div className="p-3 rounded-xl bg-white border border-emerald-200/80">
-                  <span className="text-[10px] font-bold uppercase text-[#8c766d] block">
-                    Custo Médio Unitário
-                  </span>
-                  <div className="flex items-center gap-1.5 mt-1 font-extrabold text-[#2b1b17]">
-                    <span className="text-[#8c766d]">
-                      {formatUnitCost(selectedPurchaseInsumo.custo_unitario)}
-                    </span>
-                    <ArrowRight className="w-3.5 h-3.5 text-emerald-600" />
-                    <span className="text-brand text-sm">
-                      {formatUnitCost(purchasePreview.calc.novoCustoUnitario)}/
-                      {selectedPurchaseInsumo.unidade}
-                    </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                    <div className="sm:col-span-6">
+                      <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
+                        Insumo *
+                      </label>
+                      <select
+                        required
+                        value={entry.row.insumo_id}
+                        onChange={(e) =>
+                          handleChangePurchaseRowInsumo(
+                            entry.row.rowKey,
+                            e.target.value
+                          )
+                        }
+                        className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-white focus:outline-none focus:border-emerald-600 text-sm font-semibold text-[#2b1b17]"
+                      >
+                        <option value="">Selecione um insumo...</option>
+                        {insumos.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.nome} ({opt.unidade})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-3">
+                      <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
+                        Qtd ({ins?.unidade ?? 'un'}) *
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0.0001"
+                        required
+                        value={entry.row.quantidade_comprada}
+                        onChange={(e) =>
+                          handleChangePurchaseRowField(
+                            entry.row.rowKey,
+                            'quantidade_comprada',
+                            e.target.value
+                          )
+                        }
+                        placeholder="Ex: 1000"
+                        className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-white focus:outline-none focus:border-emerald-600 text-sm font-bold"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-3">
+                      <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
+                        Valor Pago (R$) *
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        required
+                        value={entry.row.valor_pago}
+                        onChange={(e) =>
+                          handleChangePurchaseRowField(
+                            entry.row.rowKey,
+                            'valor_pago',
+                            e.target.value
+                          )
+                        }
+                        placeholder="Ex: 29.90"
+                        className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-white focus:outline-none focus:border-emerald-600 text-sm font-extrabold text-[#2b1b17]"
+                      />
+                    </div>
                   </div>
-                  <span className="text-[10px] text-[#8c766d] block mt-0.5">
-                    Emb. equiv.:{' '}
-                    {formatCurrency(purchasePreview.calc.novoPrecoEmbalagem)}
-                  </span>
-                </div>
-              </div>
-            </div>
-          )}
 
-          <div>
-            <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-              Observação / Local (opcional)
-            </label>
-            <input
-              type="text"
-              value={purchaseForm.observacoes}
-              onChange={(e) =>
-                setPurchaseForm({
-                  ...purchaseForm,
-                  observacoes: e.target.value,
-                })
-              }
-              placeholder="Ex: Atacadão, Assaí, promoção..."
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/25 focus:border-emerald-600 text-sm"
-            />
+                  {/* Prévia compacta da linha */}
+                  {ins && entry.calc && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[#efe6dc] text-[11px]">
+                      <span className="inline-flex items-center gap-1 text-[#6e5a53]">
+                        Estoque:{' '}
+                        <strong>
+                          {formatNumber(entry.estoqueAntes ?? 0, 1)}
+                        </strong>
+                        <ArrowRight className="w-3 h-3 text-emerald-600" />
+                        <strong className="text-emerald-700">
+                          {formatNumber(entry.calc.novoEstoque, 1)}{' '}
+                          {ins.unidade}
+                        </strong>
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[#6e5a53]">
+                        Custo Médio:{' '}
+                        <strong>{formatUnitCost(entry.custoAntes ?? 0)}</strong>
+                        <ArrowRight className="w-3 h-3 text-emerald-600" />
+                        <strong className="text-brand">
+                          {formatUnitCost(entry.calc.novoCustoUnitario)}/
+                          {ins.unidade}
+                        </strong>
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
 
-          <label className="flex items-center gap-2.5 text-xs font-semibold text-[#54413b] cursor-pointer pt-1">
-            <input
-              type="checkbox"
-              checked={purchaseForm.lancar_financeiro}
-              onChange={(e) =>
-                setPurchaseForm({
-                  ...purchaseForm,
-                  lancar_financeiro: e.target.checked,
-                })
-              }
-              className="w-4 h-4 accent-emerald-600 rounded"
-            />
-            <span>
-              Lançar também o valor pago como Despesa no fluxo Financeiro
-            </span>
-          </label>
+          {/* Botão "+ Adicionar Insumo" */}
+          <button
+            type="button"
+            onClick={handleAddPurchaseRow}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border-2 border-dashed border-emerald-400/70 hover:border-emerald-600 text-emerald-700 hover:bg-emerald-50 text-xs font-extrabold transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>+ Adicionar Insumo à Compra</span>
+          </button>
 
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#f0e7dd]">
+          {/* Rodapé: Valor Total da Nota + Checkbox Financeiro */}
+          <div className="p-4 rounded-2xl bg-emerald-50/90 border border-emerald-200 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-800">
+                  Valor Total da Nota / Compra
+                </p>
+                <p className="text-[11px] text-emerald-900/75">
+                  {purchaseForm.itens.length}{' '}
+                  {purchaseForm.itens.length === 1
+                    ? 'item no carrinho'
+                    : 'itens no carrinho'}
+                </p>
+              </div>
+              <p className="text-2xl sm:text-3xl font-extrabold text-emerald-700">
+                {formatCurrency(purchaseCartPreview.totalNota)}
+              </p>
+            </div>
+
+            <label className="flex items-center gap-2.5 text-xs font-bold text-emerald-950 cursor-pointer pt-2 border-t border-emerald-200">
+              <input
+                type="checkbox"
+                checked={purchaseForm.lancar_financeiro}
+                onChange={(e) =>
+                  setPurchaseForm({
+                    ...purchaseForm,
+                    lancar_financeiro: e.target.checked,
+                  })
+                }
+                className="w-4 h-4 accent-emerald-600 rounded"
+              />
+              <span>
+                Lançar também como Despesa no fluxo Financeiro (valor total:{' '}
+                {formatCurrency(purchaseCartPreview.totalNota)})
+              </span>
+            </label>
+          </div>
+
+          <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#f0e7dd]">
             <button
               type="button"
               onClick={() => setPurchaseModalOpen(false)}
@@ -1168,7 +1342,11 @@ export default function InsumosPage() {
               disabled={savingPurchase}
               className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
             >
-              {savingPurchase ? 'Registrando...' : 'Confirmar Compra'}
+              {savingPurchase
+                ? 'Registrando...'
+                : `Confirmar Compra (${purchaseForm.itens.length} ${
+                    purchaseForm.itens.length === 1 ? 'item' : 'itens'
+                  })`}
             </button>
           </div>
         </form>

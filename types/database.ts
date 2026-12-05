@@ -189,9 +189,76 @@ export interface Venda {
   forma_pagamento: FormaPagamentoVenda;
   cliente: string | null;
   observacoes: string | null;
+  local_id?: string | null;
+  receita_id?: string | null;
+  quantidade_vendida?: number | null;
+  valor_unitario_venda?: number | null;
+  custo_unitario_snapshot?: number;
   created_at: string;
   updated_at: string;
   venda_itens?: VendaItem[];
+  locais_estoque?: Pick<LocalEstoque, 'id' | 'nome'> | null;
+  receitas?: Pick<Receita, 'id' | 'nome' | 'unidade_rendimento'> | null;
+}
+
+export interface LocalEstoque {
+  id: string;
+  user_id: string;
+  nome: string;
+  tipo: 'casa' | 'comercio';
+  responsavel: string | null;
+  telefone: string | null;
+  endereco: string | null;
+  observacoes: string | null;
+  ativo: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Transferencia {
+  id: string;
+  user_id: string;
+  data: string;
+  receita_id: string;
+  local_id: string;
+  quantidade_enviada: number;
+  observacoes: string | null;
+  created_at: string;
+  updated_at: string;
+  receitas?: Pick<Receita, 'id' | 'nome' | 'unidade_rendimento'> | null;
+  locais_estoque?: Pick<LocalEstoque, 'id' | 'nome'> | null;
+}
+
+export interface EstoqueCasaRow {
+  receita_id: string;
+  user_id: string;
+  nome_receita: string;
+  categoria: string | null;
+  unidade_rendimento: string;
+  preco_venda_real: number | null;
+  preco_sugerido_venda: number;
+  total_produzido: number;
+  total_transferido: number;
+  estoque_casa: number;
+  custo_unitario_real: number;
+}
+
+export interface EstoqueComercioRow {
+  user_id: string;
+  local_id: string;
+  local_nome: string;
+  receita_id: string;
+  nome_receita: string;
+  unidade_rendimento: string;
+  preco_venda_real: number | null;
+  preco_sugerido_venda: number;
+  custo_unitario_real: number;
+  total_transferido: number;
+  total_vendido: number;
+  estoque_comercio: number;
+  faturamento_total: number;
+  lucro_total: number;
+  ultima_transferencia: string | null;
 }
 
 export interface Configuracao {

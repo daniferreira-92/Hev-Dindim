@@ -13,10 +13,18 @@ import {
   Flame,
   ShieldCheck,
   Sparkles,
+  Target,
+  Briefcase,
+  Save,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
-import type { CustoFixo } from '@/types/database';
-import { formatCurrency, getTodayISO } from '@/utils/format';
+import type { ConfiguracaoGlobal, CustoFixo } from '@/types/database';
+import {
+  formatCurrency,
+  formatNumber,
+  formatUnitCost,
+  getTodayISO,
+} from '@/utils/format';
 import { Modal } from '@/components/Modal';
 import {
   EmptyState,
@@ -43,7 +51,7 @@ const PETROLINA_FIXED_BASE = [
     valor_mensal: 11.4,
     dia_vencimento: 10,
     ativo: true,
-    observacoes: 'Rateio de 10% sobre fatura de R$ 114,00 (Petrolina-PE)',
+    observacoes: 'Rateio de 10% sobre R$ 114,00',
   },
   {
     nome: 'Energia',
@@ -51,7 +59,7 @@ const PETROLINA_FIXED_BASE = [
     valor_mensal: 33.8,
     dia_vencimento: 10,
     ativo: true,
-    observacoes: 'Rateio do freezer (50%) e liquidificador (Petrolina-PE)',
+    observacoes: 'Rateio do freezer (50%) + liquidificador',
   },
   {
     nome: 'Insumos de Apoio',
@@ -59,7 +67,7 @@ const PETROLINA_FIXED_BASE = [
     valor_mensal: 19.17,
     dia_vencimento: 10,
     ativo: true,
-    observacoes: 'Rateio mensal fixo de apoio operacional e higiene',
+    observacoes: 'Gás/GLP e apoio operacional',
   },
 ];
 
@@ -91,6 +99,12 @@ export default function CustosFixosPage() {
   const [saving, setSaving] = useState(false);
   const [applyingBase, setApplyingBase] = useState(false);
   const [launchingId, setLaunchingId] = useState<string | null>(null);
+
+  // Parâmetros Globais editáveis (Pró-labore + Meta Mensal de Produção)
+  const [salarioMensal, setSalarioMensal] = useState<string>('1200');
+  const [metaMensal, setMetaMensal] = useState<string>('300');
+  const [savingGlobal, setSavingGlobal] = useState(false);
+
   const [feedback, setFeedback] = useState<{
     type: 'error' | 'success';
     message: string;
@@ -101,15 +115,30 @@ export default function CustosFixosPage() {
     async function fetchCustos() {
       try {
         const supabase = createClient();
-        const { data, error } = await supabase
-          .from('custos_fixos')
-          .select('*')
-          .order('ativo', { ascending: false })
-          .order('dia_vencimento', { ascending: true });
+        const [custosRes, globalRes] = await Promise.all([
+          supabase
+            .from('custos_fixos')
+            .select('*')
+            .order('ativo', { ascending: false })
+            .order('dia_vencimento', { ascending: true }),
+          supabase
+            .from('configuracoes_globais')
+            .select('salario_desejado, meta_vendas_mensal')
+            .eq('id', 1)
+            .maybeSingle(),
+        ]);
 
-        if (error) throw error;
+        if (custosRes.error) throw custosRes.error;
         if (!cancelled) {
-          setCustos((data as CustoFixo[]) ?? []);
+          setCustos((custosRes.data as CustoFixo[]) ?? []);
+          const g = globalRes.data as Pick<
+            ConfiguracaoGlobal,
+            'salario_desejado' | 'meta_vendas_mensal'
+          > | null;
+          if (g) {
+            setSalarioMensal(String(Number(g.salario_desejado ?? 1200)));
+            setMetaMensal(String(Number(g.meta_vendas_mensal ?? 300)));
+          }
         }
       } catch (err) {
         if (!cancelled) {
@@ -137,12 +166,85 @@ export default function CustosFixosPage() {
   const totals = useMemo(() => {
     const ativos = custos.filter((c) => c.ativo);
     const mensal = ativos.reduce((acc, c) => acc + Number(c.valor_mensal), 0);
+    const metaNum = Math.max(
+      0,
+      parseInt(metaMensal.replace(',', '.'), 10) || 0
+    );
+    const salarioNum = Math.max(
+      0,
+      parseFloat(salarioMensal.replace(',', '.')) || 0
+    );
+    const rateioFixoUnidade = metaNum > 0 ? mensal / metaNum : 0;
+    const proLaboreUnidade = metaNum > 0 ? salarioNum / metaNum : 0;
+
     return {
       ativosCount: ativos.length,
       mensal,
       diario: mensal / 30,
+      metaNum,
+      salarioNum,
+      rateioFixoUnidade,
+      proLaboreUnidade,
     };
-  }, [custos]);
+  }, [custos, metaMensal, salarioMensal]);
+
+  async function handleSaveGlobalParams(event: React.FormEvent) {
+    event.preventDefault();
+    setFeedback(null);
+
+    const salarioVal = parseFloat(salarioMensal.replace(',', '.'));
+    const metaVal = parseInt(metaMensal.replace(',', '.'), 10);
+
+    if (Number.isNaN(salarioVal) || salarioVal < 0) {
+      setFeedback({
+        type: 'error',
+        message: 'Informe um valor válido para o Salário Mensal (Pró-labore).',
+      });
+      return;
+    }
+    if (Number.isNaN(metaVal) || metaVal <= 0) {
+      setFeedback({
+        type: 'error',
+        message:
+          'A Quantidade de Produção Estipulada (Meta Mensal) deve ser maior que zero.',
+      });
+      return;
+    }
+
+    setSavingGlobal(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.from('configuracoes_globais').upsert(
+        {
+          id: 1,
+          salario_desejado: Math.round(salarioVal * 100) / 100,
+          meta_vendas_mensal: metaVal,
+        },
+        { onConflict: 'id' }
+      );
+      if (error) throw error;
+
+      setFeedback({
+        type: 'success',
+        message: `Parâmetros salvos! Pró-labore de ${formatCurrency(
+          salarioVal
+        )} e meta de ${formatNumber(
+          metaVal
+        )} un/mês aplicados ao cálculo de rateio por unidade.`,
+      });
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Erro ao salvar parâmetros globais.',
+      });
+    } finally {
+      setSavingGlobal(false);
+    }
+  }
 
   function openNewModal() {
     setEditing(null);
@@ -466,6 +568,91 @@ export default function CustosFixosPage() {
         />
       )}
 
+      {/* Parâmetros Globais de Rateio: Pró-labore + Meta Mensal de Produção (FASE 2) */}
+      <form
+        onSubmit={handleSaveGlobalParams}
+        className="bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#f3ebe2]">
+          <div>
+            <h2 className="text-base font-extrabold text-[#2b1b17]">
+              Parâmetros Globais de Rateio (Pró-labore &amp; Meta Mensal)
+            </h2>
+            <p className="text-xs text-[#6e5a53]">
+              Estes valores alimentam automaticamente o rateio do custo fixo por
+              unidade em todas as suas receitas e lotes.
+            </p>
+          </div>
+          <button
+            type="submit"
+            disabled={savingGlobal}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-60 self-start sm:self-auto"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>{savingGlobal ? 'Salvando...' : 'Salvar Parâmetros'}</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+          <div className="md:col-span-4">
+            <label className="flex items-center gap-1.5 text-xs font-bold text-[#2b1b17] mb-1.5">
+              <Briefcase className="w-3.5 h-3.5 text-brand" />
+              Salário Mensal Estipulado (Pró-labore) (R$)
+            </label>
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              required
+              value={salarioMensal}
+              onChange={(e) => setSalarioMensal(e.target.value)}
+              placeholder="Ex: 1200.00"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-sm font-extrabold text-[#2b1b17]"
+            />
+          </div>
+
+          <div className="md:col-span-4">
+            <label className="flex items-center gap-1.5 text-xs font-bold text-[#2b1b17] mb-1.5">
+              <Target className="w-3.5 h-3.5 text-emerald-600" />
+              Produção Estipulada (Meta Mensal de Unidades)
+            </label>
+            <input
+              type="number"
+              step="1"
+              min="1"
+              required
+              value={metaMensal}
+              onChange={(e) => setMetaMensal(e.target.value)}
+              placeholder="Ex: 300"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-emerald-600 text-sm font-extrabold text-[#2b1b17]"
+            />
+          </div>
+
+          <div className="md:col-span-4 p-3.5 rounded-xl bg-emerald-50/75 border border-emerald-200 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800">
+                Rateio Fixo / Unidade
+              </p>
+              <p className="text-lg font-extrabold text-emerald-700 mt-0.5">
+                {formatUnitCost(totals.rateioFixoUnidade)}/un
+              </p>
+              <p className="text-[10px] text-emerald-900/75">
+                {formatCurrency(totals.mensal)} ÷ {formatNumber(totals.metaNum)}{' '}
+                un
+              </p>
+            </div>
+            <div className="text-right border-l border-emerald-200 pl-3">
+              <p className="text-[10px] font-bold uppercase text-[#6e5a53]">
+                Pró-labore/un
+              </p>
+              <p className="text-sm font-extrabold text-[#2b1b17] mt-0.5">
+                {formatCurrency(totals.proLaboreUnidade)}
+              </p>
+            </div>
+          </div>
+        </div>
+      </form>
+
       {/* Resumo */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 flex items-center gap-4">
@@ -546,9 +733,13 @@ export default function CustosFixosPage() {
                   >
                     <td className="py-4 px-5">
                       <p className="font-bold text-[#2b1b17]">{item.nome}</p>
-                      {item.observacoes && (
+                      {(item.observacoes ||
+                        item.nome.trim().toLowerCase() === 'água') && (
                         <p className="text-xs text-[#8c766d] mt-0.5">
-                          {item.observacoes}
+                          {item.nome.trim().toLowerCase() === 'água' &&
+                          !item.observacoes
+                            ? 'Rateio de 10% sobre R$ 114,00'
+                            : item.observacoes}
                         </p>
                       )}
                     </td>

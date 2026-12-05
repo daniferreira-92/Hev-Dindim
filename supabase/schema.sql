@@ -214,6 +214,11 @@ CREATE TABLE IF NOT EXISTS public.vendas (
   ),
   cliente TEXT,
   observacoes TEXT,
+  local_id UUID,
+  receita_id UUID REFERENCES public.receitas(id) ON DELETE RESTRICT,
+  quantidade_vendida NUMERIC(10, 2) CHECK (quantidade_vendida IS NULL OR quantidade_vendida > 0),
+  valor_unitario_venda NUMERIC(12, 2) CHECK (valor_unitario_venda IS NULL OR valor_unitario_venda >= 0),
+  custo_unitario_snapshot NUMERIC(12, 4) NOT NULL DEFAULT 0 CHECK (custo_unitario_snapshot >= 0),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

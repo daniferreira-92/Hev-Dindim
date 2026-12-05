@@ -28,10 +28,15 @@ import {
   CheckCircle2,
   Sparkles,
   Trophy,
+  Snowflake,
+  Store,
+  ShoppingBag,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type {
   CustoFixo,
+  EstoqueCasaRow,
+  EstoqueComercioRow,
   Financeiro,
   Insumo,
   Producao,
@@ -44,7 +49,14 @@ import {
   formatMonthLabel,
   formatNumber,
   formatPercent,
+  getTodayISO,
 } from '@/utils/format';
+import {
+  buildBestClientsRanking,
+  sumHomeUnits,
+  sumShopsUnits,
+} from '@/utils/distribution';
+import { getStockStatus } from '@/utils/pricing';
 import { FeedbackBanner, LoadingState } from '@/components/Feedback';
 import { useBranding } from '@/components/BrandingProvider';
 
@@ -62,6 +74,11 @@ export default function DashboardPage() {
   const [receitas, setReceitas] = useState<ReceitaComCusto[]>([]);
   const [producoes, setProducoes] = useState<Producao[]>([]);
   const [vendas, setVendas] = useState<Venda[]>([]);
+  const [estoqueCasa, setEstoqueCasa] = useState<EstoqueCasaRow[]>([]);
+  const [estoqueComercios, setEstoqueComercios] = useState<
+    EstoqueComercioRow[]
+  >([]);
+  const [currentMonthPrefix, setCurrentMonthPrefix] = useState<string>('');
   const [custosFixos, setCustosFixos] = useState<CustoFixo[]>([]);
   const [financeiro, setFinanceiro] = useState<Financeiro[]>([]);
   const [loading, setLoading] = useState(true);
@@ -72,26 +89,36 @@ export default function DashboardPage() {
     async function fetchDashboard() {
       try {
         const supabase = createClient();
-        const [insRes, recRes, prodRes, fixRes, finRes, vendRes] =
-          await Promise.all([
-            supabase.from('insumos').select('*'),
-            supabase.from('vw_receitas_custos').select('*'),
-            supabase
-              .from('producao')
-              .select('*, receitas(id, nome, unidade_rendimento)')
-              .order('data_producao', { ascending: false }),
-            supabase.from('custos_fixos').select('*'),
-            supabase
-              .from('financeiro')
-              .select('*')
-              .order('data_lancamento', { ascending: false }),
-            supabase
-              .from('vendas')
-              .select(
-                'id, data_venda, total_unidades, valor_total, venda_itens(receita_id, quantidade, receitas(id, nome))'
-              )
-              .order('data_venda', { ascending: false }),
-          ]);
+        const [
+          insRes,
+          recRes,
+          prodRes,
+          fixRes,
+          finRes,
+          vendRes,
+          casaRes,
+          comRes,
+        ] = await Promise.all([
+          supabase.from('insumos').select('*'),
+          supabase.from('vw_receitas_custos').select('*'),
+          supabase
+            .from('producao')
+            .select('*, receitas(id, nome, unidade_rendimento)')
+            .order('data_producao', { ascending: false }),
+          supabase.from('custos_fixos').select('*'),
+          supabase
+            .from('financeiro')
+            .select('*')
+            .order('data_lancamento', { ascending: false }),
+          supabase
+            .from('vendas')
+            .select(
+              'id, data_venda, local_id, cliente, receita_id, quantidade_vendida, total_unidades, valor_total, custo_total, lucro_estimado, locais_estoque(id, nome), receitas(id, nome), venda_itens(receita_id, quantidade, receitas(id, nome))'
+            )
+            .order('data_venda', { ascending: false }),
+          supabase.from('vw_estoque_casa').select('*'),
+          supabase.from('vw_estoque_comercios').select('*'),
+        ]);
 
         if (insRes.error) throw insRes.error;
         if (recRes.error) throw recRes.error;
@@ -100,6 +127,7 @@ export default function DashboardPage() {
         if (finRes.error) throw finRes.error;
 
         if (!cancelled) {
+          setCurrentMonthPrefix(getTodayISO().slice(0, 7));
           setInsumos((insRes.data as Insumo[]) ?? []);
           setReceitas((recRes.data as ReceitaComCusto[]) ?? []);
           setProducoes((prodRes.data as Producao[]) ?? []);
@@ -107,6 +135,12 @@ export default function DashboardPage() {
           setFinanceiro((finRes.data as Financeiro[]) ?? []);
           if (!vendRes.error) {
             setVendas((vendRes.data as unknown as Venda[]) ?? []);
+          }
+          if (!casaRes.error) {
+            setEstoqueCasa((casaRes.data as EstoqueCasaRow[]) ?? []);
+          }
+          if (!comRes.error) {
+            setEstoqueComercios((comRes.data as EstoqueComercioRow[]) ?? []);
           }
           setError(null);
         }
@@ -283,6 +317,12 @@ export default function DashboardPage() {
     if (rankingSource === 'vendidos') {
       for (const v of vendas) {
         if (cutoffDate && v.data_venda < cutoffDate) continue;
+        if (v.receita_id && v.quantidade_vendida) {
+          const nome = v.receitas?.nome ?? 'Sabor';
+          const curr = totals.get(v.receita_id) ?? { nome, quantidade: 0 };
+          curr.quantidade += Number(v.quantidade_vendida);
+          totals.set(v.receita_id, curr);
+        }
         for (const it of v.venda_itens ?? []) {
           const nome = it.receitas?.nome ?? 'Sabor';
           const curr = totals.get(it.receita_id) ?? { nome, quantidade: 0 };
@@ -328,10 +368,79 @@ export default function DashboardPage() {
   const lowStockInsumos = useMemo(
     () =>
       insumos.filter(
-        (i) => i.estoque_minimo > 0 && i.estoque_atual <= i.estoque_minimo
+        (i) =>
+          getStockStatus({
+            estoque_atual: Number(i.estoque_atual),
+            conteudo_embalagem: Number(i.conteudo_embalagem),
+            estoque_minimo: Number(i.estoque_minimo),
+          }).status !== 'saudavel'
       ),
     [insumos]
   );
+
+  // KPIs da Esteira de Distribuição e Vendas do Mês (FASE 4)
+  const distributionKpis = useMemo(() => {
+    const totalDindinsCasa = sumHomeUnits(estoqueCasa);
+    const totalDindinsComercios = sumShopsUnits(estoqueComercios);
+    const comerciosAtivosComEstoque = new Set(
+      estoqueComercios
+        .filter((c) => Number(c.estoque_comercio) > 0)
+        .map((c) => c.local_id)
+    ).size;
+
+    const vendasFiltradas = vendas.filter((v) => {
+      if (!cutoffDate) return true;
+      return v.data_venda >= cutoffDate;
+    });
+
+    const vendasMes = currentMonthPrefix
+      ? vendas.filter((v) => v.data_venda.startsWith(currentMonthPrefix))
+      : vendas;
+
+    const faturamentoVendasMes = vendasMes.reduce(
+      (sum, v) => sum + Number(v.valor_total ?? 0),
+      0
+    );
+    const lucroVendasMes = vendasMes.reduce(
+      (sum, v) => sum + Number(v.lucro_estimado ?? 0),
+      0
+    );
+    const unidadesVendidasMes = vendasMes.reduce(
+      (sum, v) => sum + Number(v.quantidade_vendida ?? v.total_unidades ?? 0),
+      0
+    );
+    const margemVendasMes =
+      faturamentoVendasMes > 0
+        ? (lucroVendasMes / faturamentoVendasMes) * 100
+        : 0;
+
+    const faturamentoVendasPeriodo = vendasFiltradas.reduce(
+      (sum, v) => sum + Number(v.valor_total ?? 0),
+      0
+    );
+    const lucroVendasPeriodo = vendasFiltradas.reduce(
+      (sum, v) => sum + Number(v.lucro_estimado ?? 0),
+      0
+    );
+
+    const melhoresClientes = buildBestClientsRanking(vendasFiltradas).slice(
+      0,
+      5
+    );
+
+    return {
+      totalDindinsCasa,
+      totalDindinsComercios,
+      comerciosAtivosComEstoque,
+      faturamentoVendasMes,
+      lucroVendasMes,
+      unidadesVendidasMes,
+      margemVendasMes,
+      faturamentoVendasPeriodo,
+      lucroVendasPeriodo,
+      melhoresClientes,
+    };
+  }, [estoqueCasa, estoqueComercios, vendas, cutoffDate, currentMonthPrefix]);
 
   const showOnboarding =
     insumos.length === 0 || receitas.length === 0 || producoes.length === 0;
@@ -470,7 +579,102 @@ export default function DashboardPage() {
             </div>
           )}
 
-          {/* KPIs Principais */}
+          {/* KPIs da Esteira de Distribuição & Vendas do Mês (FASE 4) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <Link
+              href="/freezer"
+              className="bg-white rounded-2xl border border-[#eae0d5] hover:border-sky-300 p-5 shadow-xs transition-all group"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#8c766d]">
+                  Dindins na Minha Casa
+                </span>
+                <div className="p-2 rounded-xl bg-sky-50 text-sky-600 group-hover:scale-105 transition-transform">
+                  <Snowflake className="w-5 h-5" />
+                </div>
+              </div>
+              <p className="text-3xl font-extrabold text-[#2b1b17] mt-2.5">
+                {formatNumber(distributionKpis.totalDindinsCasa)} un
+              </p>
+              <p className="text-xs text-sky-700 font-semibold mt-1 inline-flex items-center gap-1">
+                <span>Abrir Meu Freezer</span>
+                <ArrowRight className="w-3 h-3" />
+              </p>
+            </Link>
+
+            <Link
+              href="/comercios"
+              className="bg-white rounded-2xl border border-[#eae0d5] hover:border-brand/40 p-5 shadow-xs transition-all group"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#8c766d]">
+                  Dindins nos Comércios
+                </span>
+                <div className="p-2 rounded-xl bg-brand-soft text-brand group-hover:scale-105 transition-transform">
+                  <Store className="w-5 h-5" />
+                </div>
+              </div>
+              <p className="text-3xl font-extrabold text-[#2b1b17] mt-2.5">
+                {formatNumber(distributionKpis.totalDindinsComercios)} un
+              </p>
+              <p className="text-xs text-[#8c766d] mt-1">
+                Em {distributionKpis.comerciosAtivosComEstoque} comércio(s)
+                parceiro(s)
+              </p>
+            </Link>
+
+            <Link
+              href="/vendas"
+              className="bg-white rounded-2xl border border-[#eae0d5] hover:border-blue-300 p-5 shadow-xs transition-all group"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#8c766d]">
+                  Faturamento Bruto (Mês)
+                </span>
+                <div className="p-2 rounded-xl bg-blue-50 text-blue-600 group-hover:scale-105 transition-transform">
+                  <ShoppingBag className="w-5 h-5" />
+                </div>
+              </div>
+              <p className="text-2xl font-extrabold text-[#2b1b17] mt-3">
+                {formatCurrency(distributionKpis.faturamentoVendasMes)}
+              </p>
+              <p className="text-xs text-[#8c766d] mt-1">
+                {formatNumber(distributionKpis.unidadesVendidasMes)} un vendidas
+                no mês
+              </p>
+            </Link>
+
+            <Link
+              href="/vendas"
+              className="bg-white rounded-2xl border border-[#eae0d5] hover:border-emerald-300 p-5 shadow-xs transition-all group"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#8c766d]">
+                  Lucro Líquido Real (Mês)
+                </span>
+                <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600 group-hover:scale-105 transition-transform">
+                  <TrendingUp className="w-5 h-5" />
+                </div>
+              </div>
+              <p
+                className={`text-2xl font-extrabold mt-3 ${
+                  distributionKpis.lucroVendasMes >= 0
+                    ? 'text-emerald-600'
+                    : 'text-red-600'
+                }`}
+              >
+                {formatCurrency(distributionKpis.lucroVendasMes)}
+              </p>
+              <p className="text-xs text-[#8c766d] mt-1">
+                Margem real nas vendas:{' '}
+                <strong className="text-emerald-700">
+                  {formatPercent(distributionKpis.margemVendasMes)}
+                </strong>
+              </p>
+            </Link>
+          </div>
+
+          {/* KPIs Financeiros & Produção */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs">
               <div className="flex items-center justify-between">
@@ -722,6 +926,105 @@ export default function DashboardPage() {
                 </div>
               )}
             </div>
+          </div>
+
+          {/* Ranking de Melhores Clientes (Comércios que mais deram lucro - FASE 4) */}
+          <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-amber-50 text-amber-600">
+                  <Store className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-[#2b1b17]">
+                    Ranking de Melhores Clientes (Comércios)
+                  </h3>
+                  <p className="text-xs text-[#8c766d]">
+                    Estabelecimentos que mais geraram lucro líquido real no
+                    período selecionado
+                  </p>
+                </div>
+              </div>
+
+              <Link
+                href="/comercios"
+                className="inline-flex items-center gap-1 text-xs font-bold text-brand hover:underline self-start sm:self-auto"
+              >
+                <span>Gerenciar comércios</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+
+            {distributionKpis.melhoresClientes.length === 0 ? (
+              <div className="py-8 text-center text-sm text-[#8c766d] bg-[#faf6f1] rounded-xl border border-dashed border-[#e2d6c8]">
+                Nenhuma venda em comércio registrada ainda neste período.
+                Registre vendas em{' '}
+                <Link href="/vendas" className="font-bold text-brand underline">
+                  Registrar Venda
+                </Link>{' '}
+                para ver o ranking dos seus melhores clientes!
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                {distributionKpis.melhoresClientes.map((cli, idx) => (
+                  <div
+                    key={cli.localId}
+                    className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 ${
+                      idx === 0
+                        ? 'bg-emerald-50/70 border-emerald-200'
+                        : 'bg-[#fcfaf7] border-[#efe5da]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-extrabold shrink-0 ${
+                            idx === 0
+                              ? 'bg-emerald-700 text-white'
+                              : idx === 1
+                              ? 'bg-amber-500 text-white'
+                              : 'bg-[#e9dfd3] text-[#54413b]'
+                          }`}
+                        >
+                          #{idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="font-extrabold text-sm text-[#2b1b17] truncate">
+                            {cli.nome}
+                          </p>
+                          <p className="text-[11px] text-[#8c766d]">
+                            {formatNumber(cli.unidadesVendidas)} un •{' '}
+                            {cli.qtdVendas} venda(s)
+                          </p>
+                        </div>
+                      </div>
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-white border border-black/10 text-emerald-700 shrink-0">
+                        {formatPercent(cli.margemPct)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-end justify-between pt-2 border-t border-black/5">
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-[#8c766d] block">
+                          Faturamento
+                        </span>
+                        <span className="text-xs font-bold text-[#2b1b17]">
+                          {formatCurrency(cli.faturamento)}
+                        </span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[10px] font-bold uppercase text-emerald-700 block">
+                          Lucro Real
+                        </span>
+                        <span className="text-base font-extrabold text-emerald-700">
+                          {formatCurrency(cli.lucro)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Novo Relatório: Ranking de Sabores Mais Produzidos / Vendidos (Top 5) */}
