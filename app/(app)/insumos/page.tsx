@@ -59,7 +59,8 @@ interface InsumoFormState {
 interface PurchaseCartRow {
   rowKey: string;
   insumo_id: string;
-  quantidade_comprada: string;
+  qtd_pacotes: string;
+  conteudo_pacote: string;
   valor_pago: string;
 }
 
@@ -232,11 +233,24 @@ export default function InsumosPage() {
 
     const rows = purchaseForm.itens.map((row) => {
       const ins = insumosMap.get(row.insumo_id) ?? null;
-      const qtd = parseNum(row.quantidade_comprada);
+      const qtdPacotes = parseNum(row.qtd_pacotes);
+      const conteudoPacote = parseNum(row.conteudo_pacote);
+      const qtdTotal =
+        qtdPacotes > 0 && conteudoPacote > 0
+          ? Math.round(qtdPacotes * conteudoPacote * 10000) / 10000
+          : 0;
       const valor = parseNum(row.valor_pago);
 
-      if (!ins || qtd <= 0 || valor < 0) {
-        return { row, ins, qtd, valor, calc: null };
+      if (!ins || qtdTotal <= 0 || valor < 0) {
+        return {
+          row,
+          ins,
+          qtdPacotes,
+          conteudoPacote,
+          qtdTotal,
+          valor,
+          calc: null,
+        };
       }
 
       const curr = runningMap.get(ins.id) ?? {
@@ -249,7 +263,7 @@ export default function InsumosPage() {
         estoqueAtual: curr.estoque,
         custoUnitarioAtual: curr.custoUn,
         conteudoEmbalagem: curr.embalagem,
-        quantidadeComprada: qtd,
+        quantidadeComprada: qtdTotal,
         valorPago: valor,
       });
 
@@ -259,7 +273,17 @@ export default function InsumosPage() {
         embalagem: curr.embalagem,
       });
 
-      return { row, ins, qtd, valor, calc, estoqueAntes: curr.estoque, custoAntes: curr.custoUn };
+      return {
+        row,
+        ins,
+        qtdPacotes,
+        conteudoPacote,
+        qtdTotal,
+        valor,
+        calc,
+        estoqueAntes: curr.estoque,
+        custoAntes: curr.custoUn,
+      };
     });
 
     const totalNota = rows.reduce(
@@ -295,7 +319,8 @@ export default function InsumosPage() {
     return {
       rowKey: `compra-${keySuffix}-${Math.random().toString(36).slice(2, 6)}`,
       insumo_id: target?.id ?? '',
-      quantidade_comprada: target ? String(target.conteudo_embalagem) : '',
+      qtd_pacotes: '1',
+      conteudo_pacote: target ? String(target.conteudo_embalagem) : '',
       valor_pago: target ? String(target.preco_embalagem) : '',
     };
   }
@@ -343,9 +368,8 @@ export default function InsumosPage() {
           ? {
               ...r,
               insumo_id: insumoId,
-              quantidade_comprada: found
-                ? String(found.conteudo_embalagem)
-                : '',
+              qtd_pacotes: '1',
+              conteudo_pacote: found ? String(found.conteudo_embalagem) : '',
               valor_pago: found ? String(found.preco_embalagem) : '',
             }
           : r
@@ -355,7 +379,7 @@ export default function InsumosPage() {
 
   function handleChangePurchaseRowField(
     rowKey: string,
-    field: 'quantidade_comprada' | 'valor_pago',
+    field: 'qtd_pacotes' | 'conteudo_pacote' | 'valor_pago',
     value: string
   ) {
     setPurchaseForm((prev) => ({
@@ -445,19 +469,27 @@ export default function InsumosPage() {
     setFeedback(null);
 
     const validRows = purchaseForm.itens
-      .map((row) => ({
-        row,
-        insumo: insumosMap.get(row.insumo_id),
-        qtdComprada: parseNum(row.quantidade_comprada),
-        valorPago: parseNum(row.valor_pago),
-      }))
+      .map((row) => {
+        const qtdPacotes = parseNum(row.qtd_pacotes);
+        const conteudoPacote = parseNum(row.conteudo_pacote);
+        const qtdComprada =
+          qtdPacotes > 0 && conteudoPacote > 0
+            ? Math.round(qtdPacotes * conteudoPacote * 10000) / 10000
+            : 0;
+        return {
+          row,
+          insumo: insumosMap.get(row.insumo_id),
+          qtdComprada,
+          valorPago: parseNum(row.valor_pago),
+        };
+      })
       .filter((r) => r.insumo && r.qtdComprada > 0 && r.valorPago >= 0);
 
     if (validRows.length === 0) {
       setFeedback({
         type: 'error',
         message:
-          'Adicione pelo menos um insumo com quantidade maior que zero.',
+          'Adicione pelo menos um insumo com Qtd. de Pacotes e Conteúdo por Pacote maiores que zero.',
       });
       return;
     }
@@ -1087,8 +1119,8 @@ export default function InsumosPage() {
         open={purchaseModalOpen}
         onClose={() => setPurchaseModalOpen(false)}
         title="Registrar Compra de Insumos (Carrinho)"
-        subtitle="Adicione vários itens da mesma nota para somar ao estoque e atualizar o custo médio de todos de uma vez."
-        maxWidthClass="max-w-3xl"
+        subtitle="Edite o conteúdo do pacote se a embalagem comprada variar — o padrão do insumo não é alterado."
+        maxWidthClass="max-w-4xl"
       >
         <form onSubmit={handleSavePurchase} className="space-y-4">
           {/* Cabeçalho da Nota: Data + Local/Observação */}
@@ -1133,20 +1165,34 @@ export default function InsumosPage() {
           <div className="space-y-3">
             {purchaseCartPreview.rows.map((entry, idx) => {
               const ins = entry.ins;
+              const baseConteudo =
+                entry.conteudoPacote > 0
+                  ? entry.conteudoPacote
+                  : Number(ins?.conteudo_embalagem ?? 0);
+              const isCustomPackage =
+                Boolean(ins) &&
+                entry.conteudoPacote > 0 &&
+                Math.abs(
+                  entry.conteudoPacote - Number(ins?.conteudo_embalagem ?? 0)
+                ) > 0.0001;
+
               return (
                 <div
                   key={entry.row.rowKey}
                   className="p-3.5 rounded-2xl border border-[#e8dfd4] bg-[#fcfaf7] space-y-2.5"
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">
                       Item #{idx + 1}
                     </span>
-                    <div className="flex items-center gap-2">
-                      {ins && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {ins && baseConteudo > 0 && (
                         <div className="flex items-center gap-1">
-                          {[1, 2].map((mult) => {
-                            const qty = Number(ins.conteudo_embalagem) * mult;
+                          {[1, 2, 3].map((mult) => {
+                            const totalAtalho =
+                              Math.round(baseConteudo * mult * 10000) / 10000;
+                            const isSelected =
+                              Math.abs(entry.qtdPacotes - mult) < 0.0001;
                             return (
                               <button
                                 key={mult}
@@ -1154,13 +1200,18 @@ export default function InsumosPage() {
                                 onClick={() =>
                                   handleChangePurchaseRowField(
                                     entry.row.rowKey,
-                                    'quantidade_comprada',
-                                    String(qty)
+                                    'qtd_pacotes',
+                                    String(mult)
                                   )
                                 }
-                                className="px-2 py-0.5 rounded-md bg-white hover:bg-emerald-50 border border-[#e2d6c8] text-[10px] font-bold text-[#54413b] hover:text-emerald-700 cursor-pointer"
+                                className={`px-2 py-0.5 rounded-md border text-[10px] font-bold transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-emerald-600 text-white border-emerald-600'
+                                    : 'bg-white hover:bg-emerald-50 border-[#e2d6c8] text-[#54413b] hover:text-emerald-700'
+                                }`}
                               >
-                                {mult}x ({formatNumber(qty, 0)} {ins.unidade})
+                                {mult}x ({formatNumber(totalAtalho, 2)}{' '}
+                                {ins.unidade})
                               </button>
                             );
                           })}
@@ -1181,8 +1232,8 @@ export default function InsumosPage() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                    <div className="sm:col-span-6">
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-start">
+                    <div className="sm:col-span-4">
                       <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
                         Insumo *
                       </label>
@@ -1206,29 +1257,83 @@ export default function InsumosPage() {
                       </select>
                     </div>
 
-                    <div className="sm:col-span-3">
+                    <div className="sm:col-span-2">
                       <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
-                        Qtd ({ins?.unidade ?? 'un'}) *
+                        Qtd Pacotes *
                       </label>
                       <input
                         type="number"
                         step="any"
                         min="0.0001"
                         required
-                        value={entry.row.quantidade_comprada}
+                        value={entry.row.qtd_pacotes}
                         onChange={(e) =>
                           handleChangePurchaseRowField(
                             entry.row.rowKey,
-                            'quantidade_comprada',
+                            'qtd_pacotes',
                             e.target.value
                           )
                         }
-                        placeholder="Ex: 1000"
+                        placeholder="Ex: 2"
                         className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-white focus:outline-none focus:border-emerald-600 text-sm font-bold"
                       />
                     </div>
 
-                    <div className="sm:col-span-3">
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
+                        Conteúdo ({ins?.unidade ?? 'un'}) *
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0.0001"
+                        required
+                        value={entry.row.conteudo_pacote}
+                        onChange={(e) =>
+                          handleChangePurchaseRowField(
+                            entry.row.rowKey,
+                            'conteudo_pacote',
+                            e.target.value
+                          )
+                        }
+                        placeholder="Ex: 1000"
+                        className={`w-full px-3 py-2.5 rounded-xl border bg-white focus:outline-none focus:border-emerald-600 text-sm font-bold ${
+                          isCustomPackage
+                            ? 'border-amber-400 text-amber-900'
+                            : 'border-[#e2d6c8] text-[#2b1b17]'
+                        }`}
+                      />
+                      {isCustomPackage && ins && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleChangePurchaseRowField(
+                              entry.row.rowKey,
+                              'conteudo_pacote',
+                              String(ins.conteudo_embalagem)
+                            )
+                          }
+                          className="text-[10px] font-bold text-amber-700 hover:underline mt-0.5 cursor-pointer"
+                        >
+                          Padrão: {formatNumber(ins.conteudo_embalagem, 2)}{' '}
+                          {ins.unidade}
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-bold text-emerald-700 mb-1">
+                        Qtd Total
+                      </label>
+                      <div className="px-3 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 text-sm font-extrabold text-emerald-800 whitespace-nowrap">
+                        {formatNumber(entry.qtdTotal, 2)}{' '}
+                        <span className="text-xs font-bold">
+                          {ins?.unidade ?? ''}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="sm:col-span-2">
                       <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
                         Valor Pago (R$) *
                       </label>
