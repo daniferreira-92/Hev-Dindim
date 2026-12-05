@@ -37,7 +37,9 @@ export interface Receita {
   descricao: string | null;
   categoria: string | null;
   rendimento: number;
+  rendimento_esperado: number;
   unidade_rendimento: string;
+  requer_fogo: boolean;
   tempo_preparo_horas: number;
   margem_lucro_desejada: number;
   ativo: boolean;
@@ -52,6 +54,7 @@ export interface ReceitaComCusto extends Receita {
   custo_total: number;
   custo_insumos_unidade: number;
   custo_fixo_unidade: number;
+  custo_gas_unidade: number;
   custo_mao_obra_unidade: number;
   custo_tempo_unidade: number;
   custo_total_unitario: number;
@@ -80,6 +83,14 @@ export interface Producao {
   data_producao: string;
   lote: string;
   quantidade_real: number;
+  custo_total_insumos_lote: number;
+  custo_embalagem_unidade: number;
+  custo_fixo_unitario_lote: number;
+  custo_gas_unitario_lote: number;
+  custo_mao_obra_unitario_lote: number;
+  tempo_preparo_horas_lote: number;
+  preco_sugerido_unitario: number;
+  preco_venda_definido: number;
   custo_total_producao: number;
   valor_unitario_venda: number;
   custo_unitario_real: number;
@@ -89,7 +100,10 @@ export interface Producao {
   observacoes: string | null;
   created_at: string;
   updated_at: string;
-  receitas?: Pick<Receita, 'id' | 'nome' | 'unidade_rendimento'> | null;
+  receitas?: Pick<
+    Receita,
+    'id' | 'nome' | 'unidade_rendimento' | 'requer_fogo' | 'tempo_preparo_horas'
+  > | null;
 }
 
 export interface CustoFixo {
@@ -179,6 +193,29 @@ export interface ConfiguracaoNegocio {
   horas_trabalhadas_dia: number;
   total_horas_mes: number;
   custo_fixo_hora: number;
+  custo_mao_obra_hora: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConfiguracaoGlobal {
+  id: number;
+  fatura_agua: number;
+  percentual_rateio_agua: number;
+  tarifa_kwh: number;
+  consumo_freezer_kwh: number;
+  percentual_uso_freezer: number;
+  consumo_liquidificador_kwh: number;
+  meta_vendas_mensal: number;
+  valor_botijao_gas: number;
+  custo_gas_por_lote: number;
+  salario_desejado: number;
+  dias_trabalhados: number;
+  horas_trabalhadas_dia: number;
+  custo_agua_mensal: number;
+  custo_energia_mensal: number;
+  custo_fixo_mensal_total: number;
+  custo_fixo_unitario: number;
   custo_mao_obra_hora: number;
   created_at: string;
   updated_at: string;

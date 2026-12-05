@@ -15,23 +15,260 @@ export interface BusinessHourlyRates {
   salarioDia: number;
 }
 
+// ============================================================================
+// NOVO MODELO TÉCNICO (PETROLINA-PE): Configurações Globais + Lote Real
+// ============================================================================
+export interface GlobalCostInputs {
+  fatura_agua: number;
+  percentual_rateio_agua: number; // em % (ex: 10 para 10%)
+  tarifa_kwh: number;
+  consumo_freezer_kwh: number;
+  percentual_uso_freezer: number; // em % (ex: 50 para 50%)
+  consumo_liquidificador_kwh: number;
+  meta_vendas_mensal: number;
+  valor_botijao_gas: number;
+  custo_gas_por_lote: number;
+  salario_desejado: number;
+  dias_trabalhados: number;
+  horas_trabalhadas_dia: number;
+}
+
+export interface GlobalCostSummary {
+  custoAguaMensal: number;
+  consumoFreezerRateadoKwh: number;
+  consumoEnergiaTotalKwh: number;
+  custoEnergiaMensal: number;
+  custoFixoMensalTotal: number;
+  custoFixoUnitario: number;
+  totalHorasMes: number;
+  maoDeObraHora: number;
+  custoGasPorLote: number;
+}
+
+export interface BatchCalculationInputs {
+  globalConfig: GlobalCostInputs;
+  quantidadeRealProduzida: number;
+  custoTotalInsumosLote: number;
+  custoEmbalagemUnidade: number;
+  requerFogo: boolean;
+  tempoPreparoHoras: number;
+  margemLucroDesejada: number;
+  precoVendaDefinido?: number | null;
+}
+
+export interface BatchCalculationResult {
+  custoInsumoUnitario: number;
+  custoEmbalagemUnidade: number;
+  custoFixoUnitario: number;
+  custoGasUnitario: number;
+  maoDeObraUnitaria: number;
+  custoTotalUnitario: number;
+  precoSugerido: number;
+  precoVendaConsiderado: number;
+  lucroLiquidoRealUnidade: number;
+  margemLucroRealPct: number;
+  // Totais do lote
+  custoTotalInsumosLote: number;
+  custoTotalEmbalagemLote: number;
+  custoTotalFixoLote: number;
+  custoTotalGasLote: number;
+  custoTotalMaoObraLote: number;
+  custoTotalRealLote: number;
+  faturamentoTotalLote: number;
+  lucroTotalRealLote: number;
+  // Participação percentual no preço de venda
+  shareInsumosPct: number;
+  shareEmbalagemPct: number;
+  shareFixoGasPct: number;
+  shareMaoObraPct: number;
+  shareLucroPct: number;
+}
+
+export const DEFAULT_GLOBAL_CONFIG: GlobalCostInputs = {
+  fatura_agua: 114.0,
+  percentual_rateio_agua: 10.0,
+  tarifa_kwh: 1.07,
+  consumo_freezer_kwh: 60.0,
+  percentual_uso_freezer: 50.0,
+  consumo_liquidificador_kwh: 1.6,
+  meta_vendas_mensal: 300,
+  valor_botijao_gas: 116.0,
+  custo_gas_por_lote: 0.3,
+  salario_desejado: 1200.0,
+  dias_trabalhados: 20,
+  horas_trabalhadas_dia: 4,
+};
+
+export const DEFAULT_BUSINESS_CONFIG: BusinessHourlyInputs = {
+  custos_fixos_mensais: 45.21,
+  salario_desejado: 1200,
+  dias_trabalhados_mes: 20,
+  horas_trabalhadas_dia: 4,
+};
+
+/**
+ * Calcula os custos fixos mensais (Água + Energia), rateio fixo por unidade e
+ * valor da hora de mão de obra a partir de `configuracoes_globais`.
+ */
+export function calculateGlobalCosts(
+  input: GlobalCostInputs
+): GlobalCostSummary {
+  const faturaAgua = Math.max(0, Number(input.fatura_agua) || 0);
+  const rateioAguaPct = Math.max(0, Number(input.percentual_rateio_agua) || 0);
+  const tarifaKwh = Math.max(0, Number(input.tarifa_kwh) || 0);
+  const consumoFreezer = Math.max(0, Number(input.consumo_freezer_kwh) || 0);
+  const usoFreezerPct = Math.max(0, Number(input.percentual_uso_freezer) || 0);
+  const consumoLiquidificador = Math.max(
+    0,
+    Number(input.consumo_liquidificador_kwh) || 0
+  );
+  const metaVendas = Math.max(0, Number(input.meta_vendas_mensal) || 0);
+  const custoGasPorLote = Math.max(0, Number(input.custo_gas_por_lote) || 0);
+  const salario = Math.max(0, Number(input.salario_desejado) || 0);
+  const dias = Math.max(0, Number(input.dias_trabalhados) || 0);
+  const horasDia = Math.max(0, Number(input.horas_trabalhadas_dia) || 0);
+
+  const custoAguaMensal = faturaAgua * (rateioAguaPct / 100);
+  const consumoFreezerRateadoKwh = consumoFreezer * (usoFreezerPct / 100);
+  const consumoEnergiaTotalKwh =
+    consumoFreezerRateadoKwh + consumoLiquidificador;
+  const custoEnergiaMensal = consumoEnergiaTotalKwh * tarifaKwh;
+  const custoFixoMensalTotal = custoAguaMensal + custoEnergiaMensal;
+  const custoFixoUnitario =
+    metaVendas > 0 ? custoFixoMensalTotal / metaVendas : 0;
+
+  const totalHorasMes = dias * horasDia;
+  const maoDeObraHora = totalHorasMes > 0 ? salario / totalHorasMes : 0;
+
+  return {
+    custoAguaMensal,
+    consumoFreezerRateadoKwh,
+    consumoEnergiaTotalKwh,
+    custoEnergiaMensal,
+    custoFixoMensalTotal,
+    custoFixoUnitario,
+    totalHorasMes,
+    maoDeObraHora,
+    custoGasPorLote,
+  };
+}
+
+/**
+ * Memória de Cálculo completa para um Lote de Produção real.
+ */
+export function calculateBatchCosting(
+  input: BatchCalculationInputs
+): BatchCalculationResult {
+  const global = calculateGlobalCosts(input.globalConfig);
+  const qtd = Math.max(0, Number(input.quantidadeRealProduzida) || 0);
+  const insumosLote = Math.max(0, Number(input.custoTotalInsumosLote) || 0);
+  const embalagemUn = Math.max(0, Number(input.custoEmbalagemUnidade) || 0);
+  const tempoHoras = Math.max(0, Number(input.tempoPreparoHoras) || 0);
+  const margemDesejada = Math.max(0, Number(input.margemLucroDesejada) || 0);
+
+  const custoInsumoUnitario = qtd > 0 ? insumosLote / qtd : 0;
+  const custoEmbalagemUnidade = embalagemUn;
+  const custoFixoUnitario = global.custoFixoUnitario;
+  const custoGasUnitario =
+    input.requerFogo && qtd > 0 ? global.custoGasPorLote / qtd : 0;
+  const maoDeObraUnitaria =
+    qtd > 0 ? (global.maoDeObraHora * tempoHoras) / qtd : 0;
+
+  const custoTotalUnitario =
+    custoInsumoUnitario +
+    custoEmbalagemUnidade +
+    custoFixoUnitario +
+    custoGasUnitario +
+    maoDeObraUnitaria;
+
+  const precoSugerido = custoTotalUnitario * (1 + margemDesejada / 100);
+
+  const hasCustomPrice =
+    input.precoVendaDefinido !== undefined &&
+    input.precoVendaDefinido !== null &&
+    Number(input.precoVendaDefinido) >= 0;
+  const precoVendaConsiderado = hasCustomPrice
+    ? Number(input.precoVendaDefinido)
+    : precoSugerido;
+
+  const lucroLiquidoRealUnidade = precoVendaConsiderado - custoTotalUnitario;
+  const margemLucroRealPct =
+    precoVendaConsiderado > 0
+      ? (lucroLiquidoRealUnidade / precoVendaConsiderado) * 100
+      : 0;
+
+  const custoTotalEmbalagemLote = custoEmbalagemUnidade * qtd;
+  const custoTotalFixoLote = custoFixoUnitario * qtd;
+  const custoTotalGasLote = custoGasUnitario * qtd;
+  const custoTotalMaoObraLote = maoDeObraUnitaria * qtd;
+  const custoTotalRealLote = custoTotalUnitario * qtd;
+  const faturamentoTotalLote = precoVendaConsiderado * qtd;
+  const lucroTotalRealLote = faturamentoTotalLote - custoTotalRealLote;
+
+  const denom = precoVendaConsiderado > 0 ? precoVendaConsiderado : custoTotalUnitario;
+  const shareInsumosPct = denom > 0 ? (custoInsumoUnitario / denom) * 100 : 0;
+  const shareEmbalagemPct =
+    denom > 0 ? (custoEmbalagemUnidade / denom) * 100 : 0;
+  const shareFixoGasPct =
+    denom > 0 ? ((custoFixoUnitario + custoGasUnitario) / denom) * 100 : 0;
+  const shareMaoObraPct = denom > 0 ? (maoDeObraUnitaria / denom) * 100 : 0;
+  const shareLucroPct =
+    precoVendaConsiderado > 0 && lucroLiquidoRealUnidade > 0
+      ? (lucroLiquidoRealUnidade / precoVendaConsiderado) * 100
+      : 0;
+
+  return {
+    custoInsumoUnitario,
+    custoEmbalagemUnidade,
+    custoFixoUnitario,
+    custoGasUnitario,
+    maoDeObraUnitaria,
+    custoTotalUnitario,
+    precoSugerido,
+    precoVendaConsiderado,
+    lucroLiquidoRealUnidade,
+    margemLucroRealPct,
+    custoTotalInsumosLote: insumosLote,
+    custoTotalEmbalagemLote,
+    custoTotalFixoLote,
+    custoTotalGasLote,
+    custoTotalMaoObraLote,
+    custoTotalRealLote,
+    faturamentoTotalLote,
+    lucroTotalRealLote,
+    shareInsumosPct,
+    shareEmbalagemPct,
+    shareFixoGasPct,
+    shareMaoObraPct,
+    shareLucroPct,
+  };
+}
+
+// ============================================================================
+// FUNÇÕES COMPATÍVEIS PARA RECEITAS (usando custos globais Petrolina-PE)
+// ============================================================================
 export interface RecipePricingInputs {
   somaIngredientes: number;
   rendimento: number;
   tempoPreparoHoras: number;
   margemLucroDesejada: number;
-  custoFixoHora: number;
+  requerFogo?: boolean;
+  custoFixoUnitarioGlobal?: number;
+  custoGasPorLote?: number;
+  custoFixoHora?: number;
   custoMaoObraHora: number;
 }
 
 export interface RecipePricingBreakdown {
   custoInsumosTotal: number;
   custoFixoTotal: number;
+  custoGasTotal: number;
   custoMaoObraTotal: number;
   custoTempoTotal: number;
   custoTotalLote: number;
   custoInsumosUnidade: number;
   custoFixoUnidade: number;
+  custoGasUnidade: number;
   custoMaoObraUnidade: number;
   custoTempoUnidade: number;
   custoTotalUnitario: number;
@@ -43,13 +280,6 @@ export interface RecipePricingBreakdown {
   shareTempoPct: number;
   shareLucroPct: number;
 }
-
-export const DEFAULT_BUSINESS_CONFIG: BusinessHourlyInputs = {
-  custos_fixos_mensais: 217.5,
-  salario_desejado: 1200,
-  dias_trabalhados_mes: 20,
-  horas_trabalhadas_dia: 4,
-};
 
 export function calculateHourlyRates(
   input: BusinessHourlyInputs
@@ -82,21 +312,35 @@ export function calculateRecipePricing(
   const rendimento = Math.max(0, Number(input.rendimento) || 0);
   const tempoHoras = Math.max(0, Number(input.tempoPreparoHoras) || 0);
   const margemDesejada = Math.max(0, Number(input.margemLucroDesejada) || 0);
-  const custoFixoHora = Math.max(0, Number(input.custoFixoHora) || 0);
   const custoMaoObraHora = Math.max(0, Number(input.custoMaoObraHora) || 0);
-
-  const custoFixoTotal = tempoHoras * custoFixoHora;
-  const custoMaoObraTotal = tempoHoras * custoMaoObraHora;
-  const custoTempoTotal = custoFixoTotal + custoMaoObraTotal;
-  const custoTotalLote = somaIngredientes + custoTempoTotal;
 
   const custoInsumosUnidade =
     rendimento > 0 ? somaIngredientes / rendimento : 0;
-  const custoFixoUnidade = rendimento > 0 ? custoFixoTotal / rendimento : 0;
+
+  const custoFixoUnidade =
+    input.custoFixoUnitarioGlobal !== undefined
+      ? Math.max(0, Number(input.custoFixoUnitarioGlobal) || 0)
+      : rendimento > 0
+      ? (tempoHoras * Math.max(0, Number(input.custoFixoHora) || 0)) /
+        rendimento
+      : 0;
+
+  const custoGasTotal = input.requerFogo
+    ? Math.max(0, Number(input.custoGasPorLote) || 0)
+    : 0;
+  const custoGasUnidade = rendimento > 0 ? custoGasTotal / rendimento : 0;
+
+  const custoMaoObraTotal = tempoHoras * custoMaoObraHora;
   const custoMaoObraUnidade =
     rendimento > 0 ? custoMaoObraTotal / rendimento : 0;
-  const custoTempoUnidade = rendimento > 0 ? custoTempoTotal / rendimento : 0;
+
+  const custoFixoTotal = custoFixoUnidade * rendimento;
+  const custoTempoTotal = custoFixoTotal + custoGasTotal + custoMaoObraTotal;
+  const custoTempoUnidade =
+    custoFixoUnidade + custoGasUnidade + custoMaoObraUnidade;
+
   const custoTotalUnitario = custoInsumosUnidade + custoTempoUnidade;
+  const custoTotalLote = somaIngredientes + custoTempoTotal;
 
   const precoVendaSugerido =
     custoTotalUnitario * (1 + margemDesejada / 100);
@@ -123,11 +367,13 @@ export function calculateRecipePricing(
   return {
     custoInsumosTotal: somaIngredientes,
     custoFixoTotal,
+    custoGasTotal,
     custoMaoObraTotal,
     custoTempoTotal,
     custoTotalLote,
     custoInsumosUnidade,
     custoFixoUnidade,
+    custoGasUnidade,
     custoMaoObraUnidade,
     custoTempoUnidade,
     custoTotalUnitario,

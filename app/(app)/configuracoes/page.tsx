@@ -14,10 +14,12 @@ import {
   Image as ImageIcon,
   Wand2,
   Trash2,
+  Sliders,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import { useBranding } from '@/components/BrandingProvider';
 import { BrandLogo } from '@/components/BrandLogo';
+import { GlobalCostsSettings } from '@/components/GlobalCostsSettings';
 import {
   applyThemeToDocument,
   DEFAULT_BRANDING,
@@ -37,6 +39,7 @@ const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 export default function ConfiguracoesPage() {
+  const [activeTab, setActiveTab] = useState<'globais' | 'visual'>('globais');
   const { branding, loaded, updateBrandingLocal } = useBranding();
   const [form, setForm] = useState<BrandingSettings>(branding);
   const [initialized, setInitialized] = useState(false);
@@ -334,33 +337,67 @@ export default function ConfiguracoesPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#2b1b17]">
-            Configurações & Personalização
+            Configurações
           </h1>
           <p className="text-sm text-[#6e5a53] mt-1">
-            Envie seu logotipo para gerar paletas automáticas, personalize os
-            textos e escolha as cores da sua marca.
+            Gerencie os custos reais de produção (água, energia, gás e
+            pró-labore) e personalize a identidade visual do seu negócio.
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={handleResetDefaults}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-[#f5eee6] text-[#54413b] border border-[#e5d9cc] text-sm font-semibold transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-4 h-4" />
-            <span>Restaurar Padrão</span>
-          </button>
-        </div>
+        {activeTab === 'visual' && (
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleResetDefaults}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-[#f5eee6] text-[#54413b] border border-[#e5d9cc] text-sm font-semibold transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Restaurar Padrão</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {feedback && (
-        <FeedbackBanner
-          type={feedback.type}
-          message={feedback.message}
-          onDismiss={() => setFeedback(null)}
-        />
-      )}
+      {/* Abas de Configurações */}
+      <div className="inline-flex p-1.5 rounded-2xl bg-white border border-[#eae0d5] shadow-xs">
+        <button
+          type="button"
+          onClick={() => setActiveTab('globais')}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer ${
+            activeTab === 'globais'
+              ? 'bg-brand text-white shadow-xs'
+              : 'text-[#6e5a53] hover:text-[#2b1b17]'
+          }`}
+        >
+          <Sliders className="w-4 h-4" />
+          <span>Ajustes Globais (Água, Luz, Gás e Salário)</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('visual')}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer ${
+            activeTab === 'visual'
+              ? 'bg-brand text-white shadow-xs'
+              : 'text-[#6e5a53] hover:text-[#2b1b17]'
+          }`}
+        >
+          <Palette className="w-4 h-4" />
+          <span>Identidade Visual & Tema</span>
+        </button>
+      </div>
+
+      {activeTab === 'globais' ? (
+        <GlobalCostsSettings />
+      ) : (
+        <>
+          {feedback && (
+            <FeedbackBanner
+              type={feedback.type}
+              message={feedback.message}
+              onDismiss={() => setFeedback(null)}
+            />
+          )}
 
       <form
         onSubmit={handleSave}
@@ -875,6 +912,8 @@ export default function ConfiguracoesPage() {
           </div>
         </aside>
       </form>
+        </>
+      )}
     </div>
   );
 }

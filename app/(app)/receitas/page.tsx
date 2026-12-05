@@ -18,10 +18,11 @@ import {
   Briefcase,
   Percent,
   SlidersHorizontal,
+  Flame,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type {
-  ConfiguracaoNegocio,
+  ConfiguracaoGlobal,
   Insumo,
   ReceitaComCusto,
   ReceitaIngrediente,
@@ -33,9 +34,9 @@ import {
   formatUnitCost,
 } from '@/utils/format';
 import {
-  calculateHourlyRates,
+  calculateGlobalCosts,
   calculateRecipePricing,
-  DEFAULT_BUSINESS_CONFIG,
+  DEFAULT_GLOBAL_CONFIG,
   formatHoursToLabel,
 } from '@/utils/pricing';
 import { Modal } from '@/components/Modal';
@@ -73,6 +74,7 @@ interface ReceitaFormState {
   descricao: string;
   rendimento: string;
   unidade_rendimento: string;
+  requer_fogo: boolean;
   tempo_preparo_horas: string;
   margem_lucro_desejada: string;
   ingredientes: IngredienteDraft[];
@@ -84,6 +86,7 @@ const emptyForm: ReceitaFormState = {
   descricao: '',
   rendimento: '12',
   unidade_rendimento: 'un',
+  requer_fogo: false,
   tempo_preparo_horas: '1',
   margem_lucro_desejada: '25',
   ingredientes: [],
@@ -100,8 +103,9 @@ export default function ReceitasPage() {
   const [ingredientesByReceita, setIngredientesByReceita] = useState<
     Record<string, ReceitaIngrediente[]>
   >({});
-  const [businessConfig, setBusinessConfig] =
-    useState<ConfiguracaoNegocio | null>(null);
+  const [globalConfig, setGlobalConfig] = useState<ConfiguracaoGlobal | null>(
+    null
+  );
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
   const [search, setSearch] = useState('');
@@ -133,7 +137,7 @@ export default function ReceitasPage() {
             .from('receita_ingredientes')
             .select('*, insumos(id, nome, unidade, custo_unitario)'),
           supabase
-            .from('configuracoes_negocio')
+            .from('configuracoes_globais')
             .select('*')
             .eq('id', 1)
             .maybeSingle(),
@@ -147,7 +151,7 @@ export default function ReceitasPage() {
         if (!cancelled) {
           setReceitas((receitasRes.data as ReceitaComCusto[]) ?? []);
           setInsumos((insumosRes.data as Insumo[]) ?? []);
-          setBusinessConfig((bizRes.data as ConfiguracaoNegocio | null) ?? null);
+          setGlobalConfig((bizRes.data as ConfiguracaoGlobal | null) ?? null);
 
           const grouped: Record<string, ReceitaIngrediente[]> = {};
           for (const row of (ingRes.data as ReceitaIngrediente[]) ?? []) {
@@ -179,17 +183,27 @@ export default function ReceitasPage() {
     };
   }, [refreshKey]);
 
-  const hourlyRates = useMemo(() => {
-    if (businessConfig) {
-      return calculateHourlyRates({
-        custos_fixos_mensais: Number(businessConfig.custos_fixos_mensais),
-        salario_desejado: Number(businessConfig.salario_desejado),
-        dias_trabalhados_mes: Number(businessConfig.dias_trabalhados_mes),
-        horas_trabalhadas_dia: Number(businessConfig.horas_trabalhadas_dia),
+  const globalSummary = useMemo(() => {
+    if (globalConfig) {
+      return calculateGlobalCosts({
+        fatura_agua: Number(globalConfig.fatura_agua),
+        percentual_rateio_agua: Number(globalConfig.percentual_rateio_agua),
+        tarifa_kwh: Number(globalConfig.tarifa_kwh),
+        consumo_freezer_kwh: Number(globalConfig.consumo_freezer_kwh),
+        percentual_uso_freezer: Number(globalConfig.percentual_uso_freezer),
+        consumo_liquidificador_kwh: Number(
+          globalConfig.consumo_liquidificador_kwh
+        ),
+        meta_vendas_mensal: Number(globalConfig.meta_vendas_mensal),
+        valor_botijao_gas: Number(globalConfig.valor_botijao_gas),
+        custo_gas_por_lote: Number(globalConfig.custo_gas_por_lote),
+        salario_desejado: Number(globalConfig.salario_desejado),
+        dias_trabalhados: Number(globalConfig.dias_trabalhados),
+        horas_trabalhadas_dia: Number(globalConfig.horas_trabalhadas_dia),
       });
     }
-    return calculateHourlyRates(DEFAULT_BUSINESS_CONFIG);
-  }, [businessConfig]);
+    return calculateGlobalCosts(DEFAULT_GLOBAL_CONFIG);
+  }, [globalConfig]);
 
   const insumosMap = useMemo(() => {
     const map = new Map<string, Insumo>();
@@ -224,16 +238,19 @@ export default function ReceitasPage() {
       rendimento: parseNum(form.rendimento),
       tempoPreparoHoras: parseNum(form.tempo_preparo_horas),
       margemLucroDesejada: parseNum(form.margem_lucro_desejada),
-      custoFixoHora: hourlyRates.custoFixoHora,
-      custoMaoObraHora: hourlyRates.custoMaoObraHora,
+      requerFogo: form.requer_fogo,
+      custoFixoUnitarioGlobal: globalSummary.custoFixoUnitario,
+      custoGasPorLote: globalSummary.custoGasPorLote,
+      custoMaoObraHora: globalSummary.maoDeObraHora,
     });
   }, [
     form.ingredientes,
     form.rendimento,
     form.tempo_preparo_horas,
     form.margem_lucro_desejada,
+    form.requer_fogo,
     insumosMap,
-    hourlyRates,
+    globalSummary,
   ]);
 
   function openNewModal() {
@@ -257,6 +274,7 @@ export default function ReceitasPage() {
       descricao: receita.descricao ?? '',
       rendimento: String(receita.rendimento),
       unidade_rendimento: receita.unidade_rendimento ?? 'un',
+      requer_fogo: Boolean(receita.requer_fogo),
       tempo_preparo_horas: String(receita.tempo_preparo_horas ?? 1),
       margem_lucro_desejada: String(receita.margem_lucro_desejada),
       ingredientes: existing.map((ing) => ({
@@ -349,7 +367,9 @@ export default function ReceitasPage() {
         categoria: form.categoria,
         descricao: form.descricao.trim() || null,
         rendimento,
+        rendimento_esperado: Math.max(1, Math.round(rendimento)),
         unidade_rendimento: form.unidade_rendimento.trim() || 'un',
+        requer_fogo: form.requer_fogo,
         tempo_preparo_horas: tempoHoras,
         margem_lucro_desejada: margem,
       };
@@ -479,36 +499,36 @@ export default function ReceitasPage() {
         />
       )}
 
-      {/* Faixa informativa do Custo/Hora ativo */}
+      {/* Faixa informativa dos Ajustes Globais ativos */}
       {!loading && (
         <div className="bg-white rounded-2xl border border-[#eae0d5] px-5 py-3.5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
             <span className="inline-flex items-center gap-1.5 font-extrabold text-[#2b1b17]">
               <Clock className="w-4 h-4 text-brand" />
-              Base de Custo/Hora ativa:
+              Custos Globais ativos:
             </span>
             <span className="text-[#54413b]">
-              Custo Fixo:{' '}
+              Água/Luz:{' '}
               <strong className="text-[#2b1b17]">
-                {formatCurrency(hourlyRates.custoFixoHora)}/h
+                {formatUnitCost(globalSummary.custoFixoUnitario)}/un
               </strong>
             </span>
             <span className="text-[#54413b]">
-              Mão de Obra:{' '}
+              Gás/lote:{' '}
               <strong className="text-[#2b1b17]">
-                {formatCurrency(hourlyRates.custoMaoObraHora)}/h
+                {formatCurrency(globalSummary.custoGasPorLote)}
               </strong>
             </span>
             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-brand-soft text-brand font-bold">
-              Total: {formatCurrency(hourlyRates.custoTotalHora)}/h
+              Mão de Obra: {formatCurrency(globalSummary.maoDeObraHora)}/h
             </span>
           </div>
           <Link
-            href="/custo-hora"
+            href="/configuracoes"
             className="inline-flex items-center gap-1.5 text-xs font-bold text-brand hover:underline shrink-0"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
-            <span>Ajustar Custo / Hora</span>
+            <span>Ajustar Custos Globais</span>
           </Link>
         </div>
       )}
@@ -597,6 +617,12 @@ export default function ReceitasPage() {
                           <Clock className="w-3 h-3" />
                           {formatHoursToLabel(receita.tempo_preparo_horas)}
                         </span>
+                        {receita.requer_fogo && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-orange-50 text-orange-700 border border-orange-200">
+                            <Flame className="w-3 h-3" />
+                            Gás
+                          </span>
+                        )}
                       </div>
                       <h3 className="text-lg font-extrabold text-[#2b1b17] mt-1.5">
                         {receita.nome}
@@ -857,33 +883,55 @@ export default function ReceitasPage() {
             </div>
           </div>
 
-          {/* Atalhos rápidos de tempo */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-bold text-[#8c766d] mr-1">
-              Atalhos de tempo:
-            </span>
-            {TEMPO_PRESETS.map((preset) => {
-              const active =
-                Math.abs(
-                  parseNum(form.tempo_preparo_horas) - parseFloat(preset.hours)
-                ) < 0.01;
-              return (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() =>
-                    setForm({ ...form, tempo_preparo_horas: preset.hours })
-                  }
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-brand text-white'
-                      : 'bg-[#f5efe8] text-[#5b4740] hover:bg-brand-soft hover:text-brand'
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              );
-            })}
+          {/* Atalhos rápidos de tempo + Toggle Requer Fogo */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold text-[#8c766d] mr-1">
+                Atalhos de tempo:
+              </span>
+              {TEMPO_PRESETS.map((preset) => {
+                const active =
+                  Math.abs(
+                    parseNum(form.tempo_preparo_horas) -
+                      parseFloat(preset.hours)
+                  ) < 0.01;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() =>
+                      setForm({ ...form, tempo_preparo_horas: preset.hours })
+                    }
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-brand text-white'
+                        : 'bg-[#f5efe8] text-[#5b4740] hover:bg-brand-soft hover:text-brand'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                setForm((prev) => ({ ...prev, requer_fogo: !prev.requer_fogo }))
+              }
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer shrink-0 ${
+                form.requer_fogo
+                  ? 'bg-orange-50 border-orange-300 text-orange-700'
+                  : 'bg-[#fcfaf7] border-[#e2d6c8] text-[#6e5a53]'
+              }`}
+            >
+              <Flame className="w-4 h-4" />
+              <span>
+                {form.requer_fogo
+                  ? 'Vai ao fogo (Soma Gás)'
+                  : 'Não vai ao fogo'}
+              </span>
+            </button>
           </div>
 
           <div>
@@ -1122,8 +1170,11 @@ export default function ReceitasPage() {
                     </span>
                   </p>
                   <p className="text-[11px] text-[#8c766d]">
-                    Fixo {formatCurrency(livePricing.custoFixoUnidade)} + M.O.{' '}
-                    {formatCurrency(livePricing.custoMaoObraUnidade)}
+                    Água/Luz {formatUnitCost(livePricing.custoFixoUnidade)}
+                    {livePricing.custoGasUnidade > 0
+                      ? ` • Gás ${formatUnitCost(livePricing.custoGasUnidade)}`
+                      : ''}{' '}
+                    • M.O. {formatCurrency(livePricing.custoMaoObraUnidade)}
                   </p>
                 </div>
 
