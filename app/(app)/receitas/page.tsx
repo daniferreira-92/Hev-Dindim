@@ -84,6 +84,8 @@ interface ReceitaFormState {
   ingredientes: IngredienteDraft[];
 }
 
+const DEFAULT_SUGGESTED_MARKUP_PCT = 100;
+
 const emptyForm: ReceitaFormState = {
   nome: '',
   categoria: 'Gourmet',
@@ -93,7 +95,7 @@ const emptyForm: ReceitaFormState = {
   requer_fogo: false,
   tempo_preparo_horas: '1',
   custo_mao_obra_unidade: '',
-  margem_lucro_desejada: '25',
+  margem_lucro_desejada: String(DEFAULT_SUGGESTED_MARKUP_PCT),
   preco_venda_real: '',
   ingredientes: [],
 };
@@ -275,7 +277,7 @@ export default function ReceitasPage() {
       somaEmbalagens,
       rendimento: rendimentoNum,
       tempoPreparoHoras: parseNum(form.tempo_preparo_horas),
-      margemLucroDesejada: parseNum(form.margem_lucro_desejada),
+      margemLucroDesejada: DEFAULT_SUGGESTED_MARKUP_PCT,
       requerFogo: form.requer_fogo,
       custoFixoUnitarioGlobal: globalSummary.custoFixoUnitario,
       custoGasPorLote: globalSummary.custoGasPorLote,
@@ -288,7 +290,6 @@ export default function ReceitasPage() {
     somaEmbalagens,
     rendimentoNum,
     form.tempo_preparo_horas,
-    form.margem_lucro_desejada,
     form.requer_fogo,
     form.custo_mao_obra_unidade,
     form.preco_venda_real,
@@ -926,8 +927,8 @@ export default function ReceitasPage() {
             </div>
           </div>
 
-          {/* Linha 2: Rendimento + Mão de Obra/un + Tempo + Margem */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* Linha 2: Rendimento + Mão de Obra/un + Tempo de Preparo */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
                 Rendimento ({form.unidade_rendimento || 'un'}) *
@@ -994,28 +995,9 @@ export default function ReceitasPage() {
                 {formatHoursToLabel(parseNum(form.tempo_preparo_horas))}
               </p>
             </div>
-
-            <div>
-              <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-                Margem Sugerida (%)
-              </label>
-              <input
-                type="number"
-                step="0.5"
-                min="0"
-                value={form.margem_lucro_desejada}
-                onChange={(e) =>
-                  setForm({ ...form, margem_lucro_desejada: e.target.value })
-                }
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
-              />
-              <p className="text-[11px] text-[#8c766d] mt-1">
-                Referência p/ sugerido
-              </p>
-            </div>
           </div>
 
-          {/* Atalhos de tempo + Toggle Vai ao Fogo (Gás R$ 0,30 / rendimento) */}
+          {/* Atalhos de tempo + Toggle Vai ao Fogo (mantidos na mesma posição) */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] font-bold text-[#8c766d] mr-1">
@@ -1066,6 +1048,162 @@ export default function ReceitasPage() {
                   : 'Não vai ao fogo'}
               </span>
             </button>
+          </div>
+
+          {/* ============================================================== */}
+          {/* BLOCO COMERCIAL NO TOPO: CUSTO + SUGERIDO + REAL + LUCRO REAL  */}
+          {/* ============================================================== */}
+          <div className="rounded-2xl border border-[#e5d9cc] bg-[#fcfaf7] p-4 space-y-4">
+            {/* Linha de Custos e Preços */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              {/* Custo Total Unitário */}
+              <div className="p-3 rounded-xl bg-white border border-[#e8ddd1]">
+                <span className="block text-[11px] font-bold uppercase tracking-wider text-[#8c766d]">
+                  Custo Total Unitário
+                </span>
+                <p className="text-xl font-extrabold text-[#2b1b17] mt-1">
+                  {formatCurrency(livePricing.custoTotalUnitario)}
+                  <span className="text-xs font-semibold text-[#8c766d] ml-1">
+                    /un
+                  </span>
+                </p>
+                <p className="text-[11px] text-[#8c766d] mt-0.5">
+                  Lote: {formatCurrency(livePricing.custoTotalLote)}
+                </p>
+              </div>
+
+              {/* Preço Sugerido (Somente Leitura - Markup padrão 100%) */}
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label
+                    htmlFor="preco-sugerido-readonly"
+                    className="block text-xs font-bold text-[#6e5a53]"
+                  >
+                    Preço Sugerido (R$)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        preco_venda_real:
+                          livePricing.precoVendaSugerido.toFixed(2),
+                      })
+                    }
+                    className="text-[11px] font-bold text-brand hover:underline cursor-pointer"
+                  >
+                    Usar este
+                  </button>
+                </div>
+                <input
+                  id="preco-sugerido-readonly"
+                  type="text"
+                  readOnly
+                  tabIndex={-1}
+                  value={formatCurrency(livePricing.precoVendaSugerido)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#f4eee7] text-[#54413b] text-base font-extrabold cursor-default select-all"
+                />
+                <p className="text-[11px] text-[#8c766d] mt-1">
+                  Markup padrão de {DEFAULT_SUGGESTED_MARKUP_PCT}%
+                </p>
+              </div>
+
+              {/* Preço de Venda Real (Editável) */}
+              <div>
+                <label
+                  htmlFor="preco-venda-real"
+                  className="flex items-center gap-1.5 text-xs font-extrabold text-[#2b1b17] mb-1.5"
+                >
+                  <CircleDollarSign className="w-3.5 h-3.5 text-brand" />
+                  Preço de Venda Real (R$)
+                </label>
+                <input
+                  id="preco-venda-real"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={form.preco_venda_real}
+                  onChange={(e) =>
+                    setForm({ ...form, preco_venda_real: e.target.value })
+                  }
+                  placeholder={livePricing.precoVendaSugerido.toFixed(2)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border-2 border-brand/50 bg-white focus:outline-none focus:border-brand text-base font-extrabold text-[#2b1b17]"
+                />
+                <p className="text-[11px] text-[#8c766d] mt-1">
+                  Quanto você cobra na prática
+                </p>
+              </div>
+            </div>
+
+            {/* Painel de Destaque: Lucro Unitário Real + Margem Real (%) */}
+            <div
+              className={`rounded-xl p-4 border-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                lucroPositivo
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                  : 'bg-red-50 border-red-300 text-red-950'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <div
+                  className={`p-2.5 rounded-xl shrink-0 ${
+                    lucroPositivo
+                      ? 'bg-emerald-100 text-emerald-700'
+                      : 'bg-red-100 text-red-700'
+                  }`}
+                >
+                  {lucroPositivo ? (
+                    <TrendingUp className="w-5 h-5" />
+                  ) : (
+                    <TrendingDown className="w-5 h-5" />
+                  )}
+                </div>
+                <div>
+                  <p
+                    className={`text-[11px] font-extrabold uppercase tracking-wider ${
+                      lucroPositivo ? 'text-emerald-700' : 'text-red-700'
+                    }`}
+                  >
+                    Lucro Unitário Real
+                  </p>
+                  <p
+                    className={`text-2xl font-extrabold leading-tight ${
+                      lucroPositivo ? 'text-emerald-700' : 'text-red-700'
+                    }`}
+                  >
+                    {formatCurrency(livePricing.lucroLiquidoUnidade)}
+                    <span className="text-xs font-bold ml-1">/un</span>
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-6 sm:text-right">
+                <div>
+                  <p
+                    className={`text-[11px] font-extrabold uppercase tracking-wider ${
+                      lucroPositivo ? 'text-emerald-700' : 'text-red-700'
+                    }`}
+                  >
+                    Margem Real
+                  </p>
+                  <p
+                    className={`text-2xl font-extrabold leading-tight ${
+                      lucroPositivo ? 'text-emerald-700' : 'text-red-700'
+                    }`}
+                  >
+                    {formatPercent(livePricing.porcentagemLucroReal)}
+                  </p>
+                </div>
+
+                <div className="pl-5 border-l border-black/10">
+                  <p className="text-[11px] font-semibold opacity-75">
+                    Lucro do Lote ({formatNumber(rendimentoNum)} un)
+                  </p>
+                  <p className="text-lg font-extrabold">
+                    {formatCurrency(livePricing.lucroLiquidoLote)}
+                  </p>
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* Lista Dinâmica de Ingredientes & Embalagens */}
@@ -1208,128 +1346,12 @@ export default function ReceitasPage() {
             )}
           </div>
 
-          {/* ============================================================== */}
-          {/* FOCO PRINCIPAL: PREÇO DE VENDA REAL + DESTAQUE DE LUCRO REAL   */}
-          {/* ============================================================== */}
-          <div className="rounded-2xl border border-[#e8ddd1] bg-[#fcfaf7] p-5 space-y-4 shadow-xs">
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
-              {/* Input Preço de Venda Real (5/12) */}
-              <div className="md:col-span-5 bg-white rounded-2xl border border-[#e5d9cc] p-4 flex flex-col justify-between space-y-3">
-                <div>
-                  <label
-                    htmlFor="preco-venda-real"
-                    className="flex items-center gap-1.5 text-sm font-extrabold text-[#2b1b17] mb-1.5"
-                  >
-                    <CircleDollarSign className="w-4 h-4 text-brand" />
-                    Preço de Venda Real (R$)
-                  </label>
-                  <input
-                    id="preco-venda-real"
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={form.preco_venda_real}
-                    onChange={(e) =>
-                      setForm({ ...form, preco_venda_real: e.target.value })
-                    }
-                    placeholder={livePricing.precoVendaSugerido.toFixed(2)}
-                    className="w-full px-4 py-3 rounded-xl border-2 border-brand/40 bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-xl font-extrabold text-[#2b1b17]"
-                  />
-                </div>
-
-                {/* Preço Sugerido discreto / secundário */}
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#f3ebe2] text-xs text-[#7c675f]">
-                  <span>
-                    Sugerido ({form.margem_lucro_desejada || '0'}%):{' '}
-                    <strong className="text-[#54413b]">
-                      {formatCurrency(livePricing.precoVendaSugerido)}
-                    </strong>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setForm({
-                        ...form,
-                        preco_venda_real:
-                          livePricing.precoVendaSugerido.toFixed(2),
-                      })
-                    }
-                    className="text-xs font-bold text-brand hover:underline cursor-pointer"
-                  >
-                    Aplicar
-                  </button>
-                </div>
-              </div>
-
-              {/* Destaque do Lucro Real + Margem Real (7/12) */}
-              <div
-                className={`md:col-span-7 rounded-2xl p-5 border-2 flex flex-col justify-between ${
-                  lucroPositivo
-                    ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-                    : 'bg-red-50 border-red-300 text-red-950'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p
-                      className={`text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5 ${
-                        lucroPositivo ? 'text-emerald-700' : 'text-red-700'
-                      }`}
-                    >
-                      {lucroPositivo ? (
-                        <TrendingUp className="w-4 h-4" />
-                      ) : (
-                        <TrendingDown className="w-4 h-4" />
-                      )}
-                      Lucro Real por Unidade
-                    </p>
-                    <p
-                      className={`text-3xl font-extrabold mt-1 ${
-                        lucroPositivo ? 'text-emerald-700' : 'text-red-700'
-                      }`}
-                    >
-                      {formatCurrency(livePricing.lucroLiquidoUnidade)}
-                    </p>
-                  </div>
-
-                  <div className="text-right">
-                    <p
-                      className={`text-xs font-extrabold uppercase tracking-wider ${
-                        lucroPositivo ? 'text-emerald-700' : 'text-red-700'
-                      }`}
-                    >
-                      Margem Real
-                    </p>
-                    <p
-                      className={`text-3xl font-extrabold mt-1 ${
-                        lucroPositivo ? 'text-emerald-700' : 'text-red-700'
-                      }`}
-                    >
-                      {formatPercent(livePricing.porcentagemLucroReal)}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3 mt-4 pt-3 border-t border-black/10 text-xs">
-                  <div>
-                    <span className="opacity-75">Custo Total Unitário</span>
-                    <p className="font-extrabold text-sm">
-                      {formatCurrency(livePricing.custoTotalUnitario)} / un
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <span className="opacity-75">
-                      Lucro Real do Lote ({formatNumber(rendimentoNum)} un)
-                    </span>
-                    <p className="font-extrabold text-sm">
-                      {formatCurrency(livePricing.lucroLiquidoLote)}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Quebra dos 4 componentes de custo unitário */}
+          {/* Composição compacta dos 4 custos unitários */}
+          <div className="rounded-2xl border border-[#e8ddd1] bg-[#fcfaf7] p-4 space-y-2.5">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[#8c766d]">
+              Composição do Custo Total Unitário (
+              {formatCurrency(livePricing.custoTotalUnitario)}/un)
+            </p>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
               <div className="p-3 rounded-xl bg-white border border-[#eae0d5]">
                 <p className="text-[10px] font-bold uppercase text-amber-700 flex items-center gap-1">
