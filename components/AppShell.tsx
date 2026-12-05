@@ -10,6 +10,7 @@ import {
   Factory,
   ShoppingBag,
   Receipt,
+  Clock,
   Wallet,
   Settings,
   LogOut,
@@ -28,6 +29,7 @@ const navItems = [
   { href: '/producao', label: 'Produção / Lotes', icon: Factory },
   { href: '/vendas', label: 'Vendas', icon: ShoppingBag },
   { href: '/custos-fixos', label: 'Custos Fixos', icon: Receipt },
+  { href: '/custo-hora', label: 'Custo / Hora', icon: Clock },
   { href: '/financeiro', label: 'Financeiro', icon: Wallet },
   { href: '/configuracoes', label: 'Configurações', icon: Settings },
 ];

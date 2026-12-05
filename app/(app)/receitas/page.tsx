@@ -13,9 +13,15 @@ import {
   TrendingUp,
   Layers,
   X,
+  Clock,
+  Package,
+  Briefcase,
+  Percent,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type {
+  ConfiguracaoNegocio,
   Insumo,
   ReceitaComCusto,
   ReceitaIngrediente,
@@ -26,6 +32,12 @@ import {
   formatPercent,
   formatUnitCost,
 } from '@/utils/format';
+import {
+  calculateHourlyRates,
+  calculateRecipePricing,
+  DEFAULT_BUSINESS_CONFIG,
+  formatHoursToLabel,
+} from '@/utils/pricing';
 import { Modal } from '@/components/Modal';
 import {
   EmptyState,
@@ -42,6 +54,14 @@ const CATEGORIAS_RECEITA = [
   'Outros',
 ];
 
+const TEMPO_PRESETS = [
+  { label: '30 min', hours: '0.5' },
+  { label: '45 min', hours: '0.75' },
+  { label: '1h', hours: '1' },
+  { label: '1h30', hours: '1.5' },
+  { label: '2h', hours: '2' },
+];
+
 interface IngredienteDraft {
   insumo_id: string;
   quantidade_usada: string;
@@ -53,6 +73,7 @@ interface ReceitaFormState {
   descricao: string;
   rendimento: string;
   unidade_rendimento: string;
+  tempo_preparo_horas: string;
   margem_lucro_desejada: string;
   ingredientes: IngredienteDraft[];
 }
@@ -61,11 +82,17 @@ const emptyForm: ReceitaFormState = {
   nome: '',
   categoria: 'Gourmet',
   descricao: '',
-  rendimento: '15',
+  rendimento: '12',
   unidade_rendimento: 'un',
-  margem_lucro_desejada: '100',
+  tempo_preparo_horas: '1',
+  margem_lucro_desejada: '25',
   ingredientes: [],
 };
+
+function parseNum(value: string): number {
+  const parsed = parseFloat(String(value).replace(',', '.'));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
 
 export default function ReceitasPage() {
   const [receitas, setReceitas] = useState<ReceitaComCusto[]>([]);
@@ -73,6 +100,8 @@ export default function ReceitasPage() {
   const [ingredientesByReceita, setIngredientesByReceita] = useState<
     Record<string, ReceitaIngrediente[]>
   >({});
+  const [businessConfig, setBusinessConfig] =
+    useState<ConfiguracaoNegocio | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
   const [search, setSearch] = useState('');
@@ -91,7 +120,7 @@ export default function ReceitasPage() {
     async function fetchData() {
       try {
         const supabase = createClient();
-        const [receitasRes, insumosRes, ingRes] = await Promise.all([
+        const [receitasRes, insumosRes, ingRes, bizRes] = await Promise.all([
           supabase
             .from('vw_receitas_custos')
             .select('*')
@@ -103,15 +132,22 @@ export default function ReceitasPage() {
           supabase
             .from('receita_ingredientes')
             .select('*, insumos(id, nome, unidade, custo_unitario)'),
+          supabase
+            .from('configuracoes_negocio')
+            .select('*')
+            .eq('id', 1)
+            .maybeSingle(),
         ]);
 
         if (receitasRes.error) throw receitasRes.error;
         if (insumosRes.error) throw insumosRes.error;
         if (ingRes.error) throw ingRes.error;
+        if (bizRes.error) throw bizRes.error;
 
         if (!cancelled) {
           setReceitas((receitasRes.data as ReceitaComCusto[]) ?? []);
           setInsumos((insumosRes.data as Insumo[]) ?? []);
+          setBusinessConfig((bizRes.data as ConfiguracaoNegocio | null) ?? null);
 
           const grouped: Record<string, ReceitaIngrediente[]> = {};
           for (const row of (ingRes.data as ReceitaIngrediente[]) ?? []) {
@@ -143,6 +179,18 @@ export default function ReceitasPage() {
     };
   }, [refreshKey]);
 
+  const hourlyRates = useMemo(() => {
+    if (businessConfig) {
+      return calculateHourlyRates({
+        custos_fixos_mensais: Number(businessConfig.custos_fixos_mensais),
+        salario_desejado: Number(businessConfig.salario_desejado),
+        dias_trabalhados_mes: Number(businessConfig.dias_trabalhados_mes),
+        horas_trabalhadas_dia: Number(businessConfig.horas_trabalhadas_dia),
+      });
+    }
+    return calculateHourlyRates(DEFAULT_BUSINESS_CONFIG);
+  }, [businessConfig]);
+
   const insumosMap = useMemo(() => {
     const map = new Map<string, Insumo>();
     insumos.forEach((i) => map.set(i.id, i));
@@ -153,7 +201,8 @@ export default function ReceitasPage() {
     const q = search.trim().toLowerCase();
     return receitas.filter((r) => {
       const matchCat =
-        categoryFilter === 'todos' || (r.categoria ?? 'Outros') === categoryFilter;
+        categoryFilter === 'todos' ||
+        (r.categoria ?? 'Outros') === categoryFilter;
       const matchQ =
         !q ||
         r.nome.toLowerCase().includes(q) ||
@@ -163,27 +212,29 @@ export default function ReceitasPage() {
   }, [receitas, search, categoryFilter]);
 
   const livePricing = useMemo(() => {
-    const custoTotal = form.ingredientes.reduce((sum, item) => {
+    const somaIngredientes = form.ingredientes.reduce((sum, item) => {
       const insumo = insumosMap.get(item.insumo_id);
-      const qtd = parseFloat(item.quantidade_usada.replace(',', '.')) || 0;
+      const qtd = parseNum(item.quantidade_usada);
       if (!insumo || qtd <= 0) return sum;
       return sum + qtd * Number(insumo.custo_unitario);
     }, 0);
 
-    const rendimento = parseFloat(form.rendimento.replace(',', '.')) || 0;
-    const margem =
-      parseFloat(form.margem_lucro_desejada.replace(',', '.')) || 0;
-    const custoUnitario = rendimento > 0 ? custoTotal / rendimento : 0;
-    const precoSugerido = custoUnitario * (1 + margem / 100);
-    const lucroUnitario = precoSugerido - custoUnitario;
-
-    return {
-      custoTotal,
-      custoUnitario,
-      precoSugerido,
-      lucroUnitario,
-    };
-  }, [form.ingredientes, form.rendimento, form.margem_lucro_desejada, insumosMap]);
+    return calculateRecipePricing({
+      somaIngredientes,
+      rendimento: parseNum(form.rendimento),
+      tempoPreparoHoras: parseNum(form.tempo_preparo_horas),
+      margemLucroDesejada: parseNum(form.margem_lucro_desejada),
+      custoFixoHora: hourlyRates.custoFixoHora,
+      custoMaoObraHora: hourlyRates.custoMaoObraHora,
+    });
+  }, [
+    form.ingredientes,
+    form.rendimento,
+    form.tempo_preparo_horas,
+    form.margem_lucro_desejada,
+    insumosMap,
+    hourlyRates,
+  ]);
 
   function openNewModal() {
     setEditing(null);
@@ -206,6 +257,7 @@ export default function ReceitasPage() {
       descricao: receita.descricao ?? '',
       rendimento: String(receita.rendimento),
       unidade_rendimento: receita.unidade_rendimento ?? 'un',
+      tempo_preparo_horas: String(receita.tempo_preparo_horas ?? 1),
       margem_lucro_desejada: String(receita.margem_lucro_desejada),
       ingredientes: existing.map((ing) => ({
         insumo_id: ing.insumo_id,
@@ -250,21 +302,29 @@ export default function ReceitasPage() {
     event.preventDefault();
     setFeedback(null);
 
-    const rendimento = parseFloat(form.rendimento.replace(',', '.'));
-    const margem = parseFloat(form.margem_lucro_desejada.replace(',', '.'));
+    const rendimento = parseNum(form.rendimento);
+    const tempoHoras = parseNum(form.tempo_preparo_horas);
+    const margem = parseNum(form.margem_lucro_desejada);
 
     if (!form.nome.trim()) {
       setFeedback({ type: 'error', message: 'Informe o nome da receita.' });
       return;
     }
-    if (Number.isNaN(rendimento) || rendimento <= 0) {
+    if (rendimento <= 0) {
       setFeedback({
         type: 'error',
         message: 'O rendimento deve ser maior que zero.',
       });
       return;
     }
-    if (Number.isNaN(margem) || margem < 0) {
+    if (tempoHoras < 0) {
+      setFeedback({
+        type: 'error',
+        message: 'O tempo de preparo não pode ser negativo.',
+      });
+      return;
+    }
+    if (margem < 0) {
       setFeedback({
         type: 'error',
         message: 'A margem de lucro deve ser igual ou maior que 0%.',
@@ -272,12 +332,12 @@ export default function ReceitasPage() {
       return;
     }
 
-    // Valida e agrupa ingredientes (evita duplicatas do mesmo insumo)
+    // Agrupa ingredientes (evita duplicatas do mesmo insumo)
     const aggregated = new Map<string, number>();
     for (const row of form.ingredientes) {
       if (!row.insumo_id) continue;
-      const qtd = parseFloat(row.quantidade_usada.replace(',', '.'));
-      if (Number.isNaN(qtd) || qtd <= 0) continue;
+      const qtd = parseNum(row.quantidade_usada);
+      if (qtd <= 0) continue;
       aggregated.set(row.insumo_id, (aggregated.get(row.insumo_id) ?? 0) + qtd);
     }
 
@@ -290,6 +350,7 @@ export default function ReceitasPage() {
         descricao: form.descricao.trim() || null,
         rendimento,
         unidade_rendimento: form.unidade_rendimento.trim() || 'un',
+        tempo_preparo_horas: tempoHoras,
         margem_lucro_desejada: margem,
       };
 
@@ -334,7 +395,7 @@ export default function ReceitasPage() {
       setFeedback({
         type: 'success',
         message: editing
-          ? `Receita "${receitaPayload.nome}" atualizada com sucesso!`
+          ? `Receita "${receitaPayload.nome}" atualizada com precificação por Custo/Hora!`
           : `Receita "${receitaPayload.nome}" criada com precificação automática!`,
       });
       setModalOpen(false);
@@ -367,7 +428,7 @@ export default function ReceitasPage() {
       if (error) {
         if (error.code === '23503') {
           throw new Error(
-            `Não é possível excluir "${receita.nome}" pois já existem lotes de produção registrados com ela.`
+            `Não é possível excluir "${receita.nome}" pois já existem lotes ou vendas registrados com ela.`
           );
         }
         throw error;
@@ -396,8 +457,8 @@ export default function ReceitasPage() {
             Receitas & Precificação
           </h1>
           <p className="text-sm text-[#6e5a53] mt-1">
-            Monte suas fichas técnicas e descubra o custo unitário e o preço
-            sugerido de venda automaticamente.
+            Precificação completa somando insumos, custos fixos rateados por
+            hora e sua mão de obra (pró-labore).
           </p>
         </div>
         <button
@@ -416,6 +477,40 @@ export default function ReceitasPage() {
           message={feedback.message}
           onDismiss={() => setFeedback(null)}
         />
+      )}
+
+      {/* Faixa informativa do Custo/Hora ativo */}
+      {!loading && (
+        <div className="bg-white rounded-2xl border border-[#eae0d5] px-5 py-3.5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-extrabold text-[#2b1b17]">
+              <Clock className="w-4 h-4 text-brand" />
+              Base de Custo/Hora ativa:
+            </span>
+            <span className="text-[#54413b]">
+              Custo Fixo:{' '}
+              <strong className="text-[#2b1b17]">
+                {formatCurrency(hourlyRates.custoFixoHora)}/h
+              </strong>
+            </span>
+            <span className="text-[#54413b]">
+              Mão de Obra:{' '}
+              <strong className="text-[#2b1b17]">
+                {formatCurrency(hourlyRates.custoMaoObraHora)}/h
+              </strong>
+            </span>
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-brand-soft text-brand font-bold">
+              Total: {formatCurrency(hourlyRates.custoTotalHora)}/h
+            </span>
+          </div>
+          <Link
+            href="/custo-hora"
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-brand hover:underline shrink-0"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>Ajustar Custo / Hora</span>
+          </Link>
+        </div>
       )}
 
       {insumos.length === 0 && !loading && (
@@ -472,19 +567,18 @@ export default function ReceitasPage() {
           }
           description={
             receitas.length === 0
-              ? 'Crie sua primeira receita (ex: Dindin de Ninho com Nutella) selecionando os insumos e a margem de lucro desejada.'
+              ? 'Crie sua primeira receita (ex: Dindin de Ninho com Nutella) selecionando os insumos, o tempo de preparo e a margem desejada.'
               : 'Tente buscar por outro nome ou categoria.'
           }
-          actionLabel={receitas.length === 0 ? 'Criar Primeira Receita' : undefined}
+          actionLabel={
+            receitas.length === 0 ? 'Criar Primeira Receita' : undefined
+          }
           onAction={receitas.length === 0 ? openNewModal : undefined}
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {filteredReceitas.map((receita) => {
             const ings = ingredientesByReceita[receita.id] ?? [];
-            const lucroUnit =
-              Number(receita.preco_sugerido_venda) -
-              Number(receita.custo_unitario);
 
             return (
               <div
@@ -495,9 +589,15 @@ export default function ReceitasPage() {
                   {/* Topo do Card */}
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-brand-soft text-brand">
-                        {receita.categoria ?? 'Tradicional'}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-brand-soft text-brand">
+                          {receita.categoria ?? 'Tradicional'}
+                        </span>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#f5efe8] text-[#5c4942]">
+                          <Clock className="w-3 h-3" />
+                          {formatHoursToLabel(receita.tempo_preparo_horas)}
+                        </span>
+                      </div>
                       <h3 className="text-lg font-extrabold text-[#2b1b17] mt-1.5">
                         {receita.nome}
                       </h3>
@@ -512,7 +612,7 @@ export default function ReceitasPage() {
                         type="button"
                         onClick={() => openEditModal(receita)}
                         className="p-2 rounded-xl text-[#6e5a53] hover:text-brand hover:bg-brand-soft transition-colors cursor-pointer"
-                        title="Editar receita"
+                        title="Abrir detalhamento e editar receita"
                       >
                         <Pencil className="w-4 h-4" />
                       </button>
@@ -527,64 +627,73 @@ export default function ReceitasPage() {
                     </div>
                   </div>
 
-                  {/* Métricas principais */}
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div className="p-3 rounded-xl bg-[#faf6f1] border border-[#efe5da]">
-                      <p className="text-[11px] font-semibold text-[#8c766d]">
-                        Custo Total
+                  {/* Quebra de Custo Unitário */}
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="p-2.5 rounded-xl bg-[#faf6f1] border border-[#efe5da]">
+                      <p className="text-[10px] font-bold uppercase text-[#8c766d]">
+                        Insumos/un
                       </p>
-                      <p className="text-base font-extrabold text-[#2b1b17] mt-0.5">
-                        {formatCurrency(receita.custo_total)}
-                      </p>
-                      <p className="text-[11px] text-[#8c766d]">
-                        Rende {formatNumber(receita.rendimento)}{' '}
-                        {receita.unidade_rendimento}
+                      <p className="text-sm font-extrabold text-[#2b1b17] mt-0.5">
+                        {formatCurrency(receita.custo_insumos_unidade)}
                       </p>
                     </div>
-
-                    <div className="p-3 rounded-xl bg-[#faf6f1] border border-[#efe5da]">
-                      <p className="text-[11px] font-semibold text-[#8c766d]">
-                        Custo Unitário
+                    <div className="p-2.5 rounded-xl bg-[#faf6f1] border border-[#efe5da]">
+                      <p className="text-[10px] font-bold uppercase text-[#8c766d]">
+                        Fixo+M.O./un
                       </p>
-                      <p className="text-base font-extrabold text-[#2b1b17] mt-0.5">
-                        {formatCurrency(receita.custo_unitario)}
+                      <p className="text-sm font-extrabold text-[#2b1b17] mt-0.5">
+                        {formatCurrency(receita.custo_tempo_unidade)}
                       </p>
-                      <p className="text-[11px] text-[#8c766d]">
-                        Margem: {formatPercent(receita.margem_lucro_desejada)}
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-[#faf6f1] border border-[#efe5da]">
+                      <p className="text-[10px] font-bold uppercase text-[#8c766d]">
+                        Custo Total/un
+                      </p>
+                      <p className="text-sm font-extrabold text-brand mt-0.5">
+                        {formatCurrency(receita.custo_total_unitario)}
                       </p>
                     </div>
                   </div>
 
-                  {/* Preço Sugerido */}
-                  <div className="p-3.5 rounded-xl bg-gradient-to-r from-emerald-50 to-teal-50/70 border border-emerald-200/80 flex items-center justify-between">
+                  {/* Preço Sugerido + Lucro Real */}
+                  <div className="p-3.5 rounded-xl bg-gradient-to-r from-emerald-50 to-teal-50/70 border border-emerald-200/80 flex items-center justify-between gap-2">
                     <div>
                       <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 flex items-center gap-1">
                         <Sparkles className="w-3.5 h-3.5" />
                         Preço Sugerido
                       </p>
-                      <p className="text-xs text-emerald-700/80 mt-0.5">
-                        Lucro est.: {formatCurrency(lucroUnit)} /{' '}
-                        {receita.unidade_rendimento}
+                      <p className="text-xs text-emerald-800/85 mt-0.5">
+                        Lucro:{' '}
+                        <strong>
+                          {formatCurrency(receita.lucro_liquido_unidade)}
+                        </strong>{' '}
+                        ({formatPercent(receita.porcentagem_lucro_real)} real)
                       </p>
                     </div>
-                    <p className="text-xl font-extrabold text-emerald-700">
+                    <p className="text-xl font-extrabold text-emerald-700 shrink-0">
                       {formatCurrency(receita.preco_sugerido_venda)}
                     </p>
                   </div>
 
-                  {/* Ingredientes resumidos */}
+                  {/* Rodapé de rendimento + ingredientes */}
                   <div>
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#8c766d] mb-2 flex items-center gap-1.5">
-                      <Layers className="w-3.5 h-3.5" />
-                      Ingredientes ({ings.length})
-                    </p>
+                    <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#8c766d] mb-2">
+                      <span className="flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5" />
+                        Ingredientes ({ings.length})
+                      </span>
+                      <span>
+                        Rende {formatNumber(receita.rendimento)}{' '}
+                        {receita.unidade_rendimento}
+                      </span>
+                    </div>
                     {ings.length === 0 ? (
                       <p className="text-xs text-[#9c867c] italic">
                         Nenhum ingrediente vinculado ainda.
                       </p>
                     ) : (
                       <ul className="space-y-1">
-                        {ings.slice(0, 4).map((ing) => (
+                        {ings.slice(0, 3).map((ing) => (
                           <li
                             key={ing.id}
                             className="flex items-center justify-between text-xs text-[#54413b]"
@@ -598,30 +707,40 @@ export default function ReceitasPage() {
                             </span>
                           </li>
                         ))}
-                        {ings.length > 4 && (
+                        {ings.length > 3 && (
                           <li className="text-xs font-semibold text-brand pt-0.5">
-                            + {ings.length - 4} ingrediente(s)
+                            + {ings.length - 3} ingrediente(s)
                           </li>
                         )}
                       </ul>
                     )}
                   </div>
                 </div>
+
+                {/* Botão rápido de detalhamento */}
+                <button
+                  type="button"
+                  onClick={() => openEditModal(receita)}
+                  className="w-full py-2.5 px-5 bg-[#fcfaf7] hover:bg-brand-soft border-t border-[#f0e7dd] text-xs font-bold text-[#5b4740] hover:text-brand transition-colors cursor-pointer"
+                >
+                  Abrir Detalhamento Completo & Editar
+                </button>
               </div>
             );
           })}
         </div>
       )}
 
-      {/* Modal Construtor de Receita */}
+      {/* Modal Construtor de Receita + Card de Detalhamento Estilo Dashboard */}
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editing ? 'Editar Receita' : 'Nova Receita'}
-        subtitle="Adicione os ingredientes e ajuste a margem de lucro para simular o preço ideal."
-        maxWidthClass="max-w-2xl"
+        title={editing ? 'Detalhamento & Edição da Receita' : 'Nova Receita'}
+        subtitle="Informe os ingredientes, o tempo de preparo e a margem desejada para ver a formação completa do preço."
+        maxWidthClass="max-w-3xl"
       >
         <form onSubmit={handleSave} className="space-y-5">
+          {/* Linha 1: Nome + Categoria */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
               <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
@@ -657,7 +776,8 @@ export default function ReceitasPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {/* Linha 2: Rendimento + Unidade + Tempo de Preparo + Margem */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
               <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
                 Rendimento *
@@ -671,14 +791,14 @@ export default function ReceitasPage() {
                 onChange={(e) =>
                   setForm({ ...form, rendimento: e.target.value })
                 }
-                placeholder="Ex: 15"
+                placeholder="Ex: 12"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
             </div>
 
             <div>
               <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-                Unidade do Rendimento
+                Unidade
               </label>
               <input
                 type="text"
@@ -686,9 +806,33 @@ export default function ReceitasPage() {
                 onChange={(e) =>
                   setForm({ ...form, unidade_rendimento: e.target.value })
                 }
-                placeholder="Ex: un, pote, caixa"
+                placeholder="un, pote..."
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
+                Tempo de Preparo (h) *
+              </label>
+              <input
+                type="number"
+                step="0.05"
+                min="0"
+                required
+                value={form.tempo_preparo_horas}
+                onChange={(e) =>
+                  setForm({ ...form, tempo_preparo_horas: e.target.value })
+                }
+                placeholder="Ex: 1 ou 0.5"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
+              />
+              <p className="text-[11px] text-[#8c766d] mt-1">
+                Equivale a{' '}
+                <strong>
+                  {formatHoursToLabel(parseNum(form.tempo_preparo_horas))}
+                </strong>
+              </p>
             </div>
 
             <div>
@@ -704,10 +848,42 @@ export default function ReceitasPage() {
                 onChange={(e) =>
                   setForm({ ...form, margem_lucro_desejada: e.target.value })
                 }
-                placeholder="Ex: 100"
+                placeholder="Ex: 25"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
+              <p className="text-[11px] text-[#8c766d] mt-1">
+                Sobre o custo total
+              </p>
             </div>
+          </div>
+
+          {/* Atalhos rápidos de tempo */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-[#8c766d] mr-1">
+              Atalhos de tempo:
+            </span>
+            {TEMPO_PRESETS.map((preset) => {
+              const active =
+                Math.abs(
+                  parseNum(form.tempo_preparo_horas) - parseFloat(preset.hours)
+                ) < 0.01;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() =>
+                    setForm({ ...form, tempo_preparo_horas: preset.hours })
+                  }
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-brand text-white'
+                      : 'bg-[#f5efe8] text-[#5b4740] hover:bg-brand-soft hover:text-brand'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
           </div>
 
           <div>
@@ -727,7 +903,7 @@ export default function ReceitasPage() {
           <div className="space-y-3 pt-1">
             <div className="flex items-center justify-between">
               <label className="text-sm font-bold text-[#2b1b17]">
-                Ingredientes da Receita
+                Ingredientes da Receita ({form.ingredientes.length})
               </label>
               <button
                 type="button"
@@ -754,8 +930,7 @@ export default function ReceitasPage() {
               <div className="space-y-2.5">
                 {form.ingredientes.map((row, index) => {
                   const insumo = insumosMap.get(row.insumo_id);
-                  const qtd =
-                    parseFloat(row.quantidade_usada.replace(',', '.')) || 0;
+                  const qtd = parseNum(row.quantidade_usada);
                   const subtotal = insumo
                     ? qtd * Number(insumo.custo_unitario)
                     : 0;
@@ -826,41 +1001,167 @@ export default function ReceitasPage() {
             )}
           </div>
 
-          {/* Simulação de Precificação em Tempo Real */}
-          <div className="p-4 rounded-2xl brand-hero-gradient text-white grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div>
-              <p className="text-[11px] text-rose-200/80 font-semibold">
-                Custo Total
-              </p>
-              <p className="text-base font-extrabold mt-0.5">
-                {formatCurrency(livePricing.custoTotal)}
-              </p>
+          {/* ============================================================== */}
+          {/* CARD DE DETALHAMENTO ESTILO DASHBOARD (CUSTO POR HORA + LUCRO) */}
+          {/* ============================================================== */}
+          <div className="rounded-2xl border border-[#e8ddd1] bg-[#fcfaf7] overflow-hidden shadow-xs">
+            {/* Faixa Superior: Preço Sugerido + Custo Total */}
+            <div className="brand-hero-gradient px-5 py-4 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-white/80 flex items-center gap-1.5">
+                  <CircleDollarSign className="w-3.5 h-3.5 text-amber-300" />
+                  Preço de Venda Sugerido (por {form.unidade_rendimento || 'un'})
+                </p>
+                <p className="text-3xl font-extrabold text-amber-300 mt-1">
+                  {formatCurrency(livePricing.precoVendaSugerido)}
+                </p>
+              </div>
+              <div className="flex items-center gap-5 text-right">
+                <div>
+                  <p className="text-[11px] text-white/75 font-semibold">
+                    Custo Total Unitário
+                  </p>
+                  <p className="text-lg font-extrabold text-white">
+                    {formatCurrency(livePricing.custoTotalUnitario)}
+                  </p>
+                </div>
+                <div className="pl-5 border-l border-white/20">
+                  <p className="text-[11px] text-white/75 font-semibold">
+                    Custo da Receita (Lote)
+                  </p>
+                  <p className="text-lg font-extrabold text-white">
+                    {formatCurrency(livePricing.custoTotalLote)}
+                  </p>
+                </div>
+              </div>
             </div>
-            <div>
-              <p className="text-[11px] text-rose-200/80 font-semibold">
-                Custo Unitário
-              </p>
-              <p className="text-base font-extrabold mt-0.5">
-                {formatCurrency(livePricing.custoUnitario)}
-              </p>
-            </div>
-            <div>
-              <p className="text-[11px] text-emerald-300 font-semibold flex items-center gap-1">
-                <TrendingUp className="w-3 h-3" />
-                Lucro / un
-              </p>
-              <p className="text-base font-extrabold text-emerald-300 mt-0.5">
-                {formatCurrency(livePricing.lucroUnitario)}
-              </p>
-            </div>
-            <div>
-              <p className="text-[11px] text-amber-300 font-semibold flex items-center gap-1">
-                <CircleDollarSign className="w-3 h-3" />
-                Preço Sugerido
-              </p>
-              <p className="text-lg font-extrabold text-amber-300 mt-0.5">
-                {formatCurrency(livePricing.precoSugerido)}
-              </p>
+
+            <div className="p-5 space-y-4">
+              {/* Barra Visual de Composição do Preço */}
+              {livePricing.precoVendaSugerido > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-[#6e5a53]">
+                    <span>Composição do Preço de Venda</span>
+                    <span>100%</span>
+                  </div>
+                  <div className="h-3 w-full rounded-full overflow-hidden flex bg-[#ede4da]">
+                    <div
+                      className="bg-amber-500 transition-all duration-300"
+                      style={{ width: `${livePricing.shareInsumosPct}%` }}
+                      title={`Insumos: ${formatPercent(
+                        livePricing.shareInsumosPct
+                      )}`}
+                    />
+                    <div
+                      className="bg-blue-500 transition-all duration-300"
+                      style={{ width: `${livePricing.shareTempoPct}%` }}
+                      title={`Custo Fixo + Mão de Obra: ${formatPercent(
+                        livePricing.shareTempoPct
+                      )}`}
+                    />
+                    <div
+                      className="bg-emerald-500 transition-all duration-300"
+                      style={{ width: `${livePricing.shareLucroPct}%` }}
+                      title={`Lucro Líquido Real: ${formatPercent(
+                        livePricing.shareLucroPct
+                      )}`}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4 text-[11px] text-[#6e5a53]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                      Insumos ({formatPercent(livePricing.shareInsumosPct)})
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-blue-500" />
+                      Fixo + Mão de Obra (
+                      {formatPercent(livePricing.shareTempoPct)})
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                      Lucro Líquido Real (
+                      {formatPercent(livePricing.porcentagemLucroReal)})
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* 4 Blocos de Detalhamento Exato */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {/* 1. Custo de Insumos */}
+                <div className="p-3.5 rounded-xl bg-white border border-[#eae0d5] space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700">
+                      Custo de Insumos
+                    </span>
+                    <Package className="w-4 h-4 text-amber-600" />
+                  </div>
+                  <p className="text-lg font-extrabold text-[#2b1b17]">
+                    {formatCurrency(livePricing.custoInsumosUnidade)}
+                    <span className="text-[11px] font-semibold text-[#8c766d] ml-1">
+                      /un
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-[#8c766d]">
+                    Lote: {formatCurrency(livePricing.custoInsumosTotal)}
+                  </p>
+                </div>
+
+                {/* 2. Custo Fixo + Mão de Obra */}
+                <div className="p-3.5 rounded-xl bg-white border border-[#eae0d5] space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700">
+                      Fixo + Mão de Obra
+                    </span>
+                    <Briefcase className="w-4 h-4 text-blue-600" />
+                  </div>
+                  <p className="text-lg font-extrabold text-[#2b1b17]">
+                    {formatCurrency(livePricing.custoTempoUnidade)}
+                    <span className="text-[11px] font-semibold text-[#8c766d] ml-1">
+                      /un
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-[#8c766d]">
+                    Fixo {formatCurrency(livePricing.custoFixoUnidade)} + M.O.{' '}
+                    {formatCurrency(livePricing.custoMaoObraUnidade)}
+                  </p>
+                </div>
+
+                {/* 3. Lucro Líquido */}
+                <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                      Lucro Líquido
+                    </span>
+                    <TrendingUp className="w-4 h-4 text-emerald-600" />
+                  </div>
+                  <p className="text-lg font-extrabold text-emerald-700">
+                    {formatCurrency(livePricing.lucroLiquidoUnidade)}
+                    <span className="text-[11px] font-semibold text-emerald-700/80 ml-1">
+                      /un
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-emerald-800/80">
+                    Lote: {formatCurrency(livePricing.lucroLiquidoLote)}
+                  </p>
+                </div>
+
+                {/* 4. Porcentagem de Lucro Real */}
+                <div className="p-3.5 rounded-xl bg-brand-soft border border-brand-border space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-brand">
+                      Lucro Real (%)
+                    </span>
+                    <Percent className="w-4 h-4 text-brand" />
+                  </div>
+                  <p className="text-lg font-extrabold text-brand">
+                    {formatPercent(livePricing.porcentagemLucroReal)}
+                  </p>
+                  <p className="text-[11px] text-[#6e5a53]">
+                    Sobre o preço de venda
+                  </p>
+                </div>
+              </div>
             </div>
           </div>
 

@@ -69,7 +69,8 @@ CREATE TABLE IF NOT EXISTS public.receitas (
   categoria TEXT DEFAULT 'Tradicional',
   rendimento NUMERIC(10, 2) NOT NULL CHECK (rendimento > 0),
   unidade_rendimento TEXT NOT NULL DEFAULT 'un',
-  margem_lucro_desejada NUMERIC(6, 2) NOT NULL DEFAULT 100.00 CHECK (margem_lucro_desejada >= 0),
+  tempo_preparo_horas NUMERIC(10, 4) NOT NULL DEFAULT 1.0 CHECK (tempo_preparo_horas >= 0),
+  margem_lucro_desejada NUMERIC(6, 2) NOT NULL DEFAULT 25.00 CHECK (margem_lucro_desejada >= 0),
   ativo BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -303,37 +304,122 @@ CREATE TRIGGER set_configuracoes_updated_at
   EXECUTE FUNCTION public.handle_updated_at();
 
 -- ============================================================================
--- VIEW: vw_receitas_custos
--- Calcula automaticamente Custo Total, Custo Unitário e Preço Sugerido de Venda
--- com base nos insumos cadastrados (respeitando o RLS via security_invoker).
+-- 8. TABELA: configuracoes_negocio (Registro único id = 1)
+-- Armazena custos fixos mensais, pró-labore e jornada para cálculo de Custo/Hora.
 -- ============================================================================
-CREATE OR REPLACE VIEW public.vw_receitas_custos
+CREATE TABLE IF NOT EXISTS public.configuracoes_negocio (
+  id INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  custos_fixos_mensais NUMERIC(12, 2) NOT NULL DEFAULT 0.00 CHECK (custos_fixos_mensais >= 0),
+  salario_desejado NUMERIC(12, 2) NOT NULL DEFAULT 0.00 CHECK (salario_desejado >= 0),
+  dias_trabalhados_mes INTEGER NOT NULL DEFAULT 20 CHECK (dias_trabalhados_mes > 0 AND dias_trabalhados_mes <= 31),
+  horas_trabalhadas_dia INTEGER NOT NULL DEFAULT 4 CHECK (horas_trabalhadas_dia > 0 AND horas_trabalhadas_dia <= 24),
+  total_horas_mes INTEGER GENERATED ALWAYS AS (
+    dias_trabalhados_mes * horas_trabalhadas_dia
+  ) STORED,
+  custo_fixo_hora NUMERIC(12, 4) GENERATED ALWAYS AS (
+    ROUND((custos_fixos_mensais / (dias_trabalhados_mes * horas_trabalhadas_dia))::NUMERIC, 4)
+  ) STORED,
+  custo_mao_obra_hora NUMERIC(12, 4) GENERATED ALWAYS AS (
+    ROUND((salario_desejado / (dias_trabalhados_mes * horas_trabalhadas_dia))::NUMERIC, 4)
+  ) STORED,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DROP TRIGGER IF EXISTS set_configuracoes_negocio_updated_at ON public.configuracoes_negocio;
+CREATE TRIGGER set_configuracoes_negocio_updated_at
+  BEFORE UPDATE ON public.configuracoes_negocio
+  FOR EACH ROW
+  EXECUTE FUNCTION public.handle_updated_at();
+
+INSERT INTO public.configuracoes_negocio (
+  id, custos_fixos_mensais, salario_desejado, dias_trabalhados_mes, horas_trabalhadas_dia
+)
+VALUES (1, 217.50, 1200.00, 20, 4)
+ON CONFLICT (id) DO NOTHING;
+
+-- ============================================================================
+-- VIEW: vw_receitas_custos
+-- Calcula automaticamente Insumos, Custos Fixos + Mão de Obra por Hora,
+-- Custo Total Unitário, Preço Sugerido, Lucro Líquido e % de Lucro Real.
+-- ============================================================================
+DROP VIEW IF EXISTS public.vw_receitas_custos;
+
+CREATE VIEW public.vw_receitas_custos
 WITH (security_invoker = TRUE) AS
+WITH base AS (
+  SELECT
+    r.id,
+    r.user_id,
+    r.nome,
+    r.descricao,
+    r.categoria,
+    r.rendimento,
+    r.unidade_rendimento,
+    r.tempo_preparo_horas,
+    r.margem_lucro_desejada,
+    r.ativo,
+    r.created_at,
+    r.updated_at,
+    COALESCE(cn.custo_fixo_hora, 0.0000)::NUMERIC AS custo_fixo_hora,
+    COALESCE(cn.custo_mao_obra_hora, 0.0000)::NUMERIC AS custo_mao_obra_hora,
+    COALESCE(SUM(ri.quantidade_usada * i.custo_unitario), 0.00)::NUMERIC AS custo_insumos_total
+  FROM public.receitas r
+  LEFT JOIN public.receita_ingredientes ri ON ri.receita_id = r.id
+  LEFT JOIN public.insumos i ON i.id = ri.insumo_id
+  LEFT JOIN public.configuracoes_negocio cn ON cn.id = 1
+  GROUP BY
+    r.id,
+    cn.custo_fixo_hora,
+    cn.custo_mao_obra_hora
+),
+calculado AS (
+  SELECT
+    b.*,
+    (b.custo_insumos_total / b.rendimento) AS custo_insumos_un_raw,
+    ((b.tempo_preparo_horas * b.custo_fixo_hora) / b.rendimento) AS custo_fixo_un_raw,
+    ((b.tempo_preparo_horas * b.custo_mao_obra_hora) / b.rendimento) AS custo_mao_obra_un_raw,
+    ((b.tempo_preparo_horas * (b.custo_fixo_hora + b.custo_mao_obra_hora)) / b.rendimento) AS custo_tempo_un_raw
+  FROM base b
+),
+final AS (
+  SELECT
+    c.*,
+    (c.custo_insumos_un_raw + c.custo_tempo_un_raw) AS custo_total_un_raw,
+    ((c.custo_insumos_un_raw + c.custo_tempo_un_raw) * (1 + (c.margem_lucro_desejada / 100.0))) AS preco_venda_raw
+  FROM calculado c
+)
 SELECT
-  r.id,
-  r.user_id,
-  r.nome,
-  r.descricao,
-  r.categoria,
-  r.rendimento,
-  r.unidade_rendimento,
-  r.margem_lucro_desejada,
-  r.ativo,
-  COALESCE(ROUND(SUM(ri.quantidade_usada * i.custo_unitario)::NUMERIC, 2), 0.00) AS custo_total,
-  COALESCE(ROUND((SUM(ri.quantidade_usada * i.custo_unitario) / r.rendimento)::NUMERIC, 4), 0.0000) AS custo_unitario,
-  COALESCE(
-    ROUND(
-      ((SUM(ri.quantidade_usada * i.custo_unitario) / r.rendimento) * (1 + (r.margem_lucro_desejada / 100.0)))::NUMERIC,
-      2
-    ),
-    0.00
-  ) AS preco_sugerido_venda,
-  r.created_at,
-  r.updated_at
-FROM public.receitas r
-LEFT JOIN public.receita_ingredientes ri ON ri.receita_id = r.id
-LEFT JOIN public.insumos i ON i.id = ri.insumo_id
-GROUP BY r.id;
+  f.id,
+  f.user_id,
+  f.nome,
+  f.descricao,
+  f.categoria,
+  f.rendimento,
+  f.unidade_rendimento,
+  f.tempo_preparo_horas,
+  f.margem_lucro_desejada,
+  f.ativo,
+  ROUND(f.custo_fixo_hora, 4) AS custo_fixo_hora,
+  ROUND(f.custo_mao_obra_hora, 4) AS custo_mao_obra_hora,
+  ROUND(f.custo_insumos_total, 2) AS custo_insumos_total,
+  ROUND(f.custo_insumos_total + (f.tempo_preparo_horas * (f.custo_fixo_hora + f.custo_mao_obra_hora)), 2) AS custo_total,
+  ROUND(f.custo_insumos_un_raw, 4) AS custo_insumos_unidade,
+  ROUND(f.custo_fixo_un_raw, 4) AS custo_fixo_unidade,
+  ROUND(f.custo_mao_obra_un_raw, 4) AS custo_mao_obra_unidade,
+  ROUND(f.custo_tempo_un_raw, 4) AS custo_tempo_unidade,
+  ROUND(f.custo_total_un_raw, 4) AS custo_total_unitario,
+  ROUND(f.custo_total_un_raw, 4) AS custo_unitario,
+  ROUND(f.preco_venda_raw, 2) AS preco_sugerido_venda,
+  ROUND(f.preco_venda_raw - f.custo_total_un_raw, 2) AS lucro_liquido_unidade,
+  CASE
+    WHEN f.preco_venda_raw > 0 THEN
+      ROUND(((f.preco_venda_raw - f.custo_total_un_raw) / f.preco_venda_raw) * 100.0, 2)
+    ELSE 0.00
+  END AS porcentagem_lucro_real,
+  f.created_at,
+  f.updated_at
+FROM final f;
 
 -- ============================================================================
 -- SEGURANÇA: ROW LEVEL SECURITY (RLS)
@@ -350,6 +436,7 @@ ALTER TABLE public.vendas ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.venda_itens ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.financeiro ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.configuracoes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.configuracoes_negocio ENABLE ROW LEVEL SECURITY;
 
 -- Políticas: insumos
 DROP POLICY IF EXISTS "insumos_select_own" ON public.insumos;
@@ -553,6 +640,23 @@ DROP POLICY IF EXISTS "configuracoes_delete_own" ON public.configuracoes;
 CREATE POLICY "configuracoes_delete_own" ON public.configuracoes
   FOR DELETE TO authenticated
   USING (auth.uid() = user_id);
+
+-- Políticas: configuracoes_negocio (registro único id = 1)
+DROP POLICY IF EXISTS "configuracoes_negocio_select_auth" ON public.configuracoes_negocio;
+CREATE POLICY "configuracoes_negocio_select_auth" ON public.configuracoes_negocio
+  FOR SELECT TO authenticated
+  USING (id = 1);
+
+DROP POLICY IF EXISTS "configuracoes_negocio_insert_auth" ON public.configuracoes_negocio;
+CREATE POLICY "configuracoes_negocio_insert_auth" ON public.configuracoes_negocio
+  FOR INSERT TO authenticated
+  WITH CHECK (id = 1);
+
+DROP POLICY IF EXISTS "configuracoes_negocio_update_auth" ON public.configuracoes_negocio;
+CREATE POLICY "configuracoes_negocio_update_auth" ON public.configuracoes_negocio
+  FOR UPDATE TO authenticated
+  USING (id = 1)
+  WITH CHECK (id = 1);
 
 -- ============================================================================
 -- STORAGE: Bucket público `brand-assets` para logotipos e referências de tema

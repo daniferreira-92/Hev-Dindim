@@ -38,6 +38,7 @@ export interface Receita {
   categoria: string | null;
   rendimento: number;
   unidade_rendimento: string;
+  tempo_preparo_horas: number;
   margem_lucro_desejada: number;
   ativo: boolean;
   created_at: string;
@@ -45,9 +46,19 @@ export interface Receita {
 }
 
 export interface ReceitaComCusto extends Receita {
+  custo_fixo_hora: number;
+  custo_mao_obra_hora: number;
+  custo_insumos_total: number;
   custo_total: number;
+  custo_insumos_unidade: number;
+  custo_fixo_unidade: number;
+  custo_mao_obra_unidade: number;
+  custo_tempo_unidade: number;
+  custo_total_unitario: number;
   custo_unitario: number;
   preco_sugerido_venda: number;
+  lucro_liquido_unidade: number;
+  porcentagem_lucro_real: number;
 }
 
 export interface ReceitaIngrediente {
@@ -156,6 +167,19 @@ export interface Configuracao {
   cor_primaria: string;
   cor_destaque: string;
   logo_url: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConfiguracaoNegocio {
+  id: number;
+  custos_fixos_mensais: number;
+  salario_desejado: number;
+  dias_trabalhados_mes: number;
+  horas_trabalhadas_dia: number;
+  total_horas_mes: number;
+  custo_fixo_hora: number;
+  custo_mao_obra_hora: number;
   created_at: string;
   updated_at: string;
 }
