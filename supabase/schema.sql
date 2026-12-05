@@ -73,6 +73,8 @@ CREATE TABLE IF NOT EXISTS public.receitas (
   requer_fogo BOOLEAN NOT NULL DEFAULT FALSE,
   tempo_preparo_horas NUMERIC(10, 4) NOT NULL DEFAULT 1.0 CHECK (tempo_preparo_horas >= 0),
   margem_lucro_desejada NUMERIC(6, 2) NOT NULL DEFAULT 25.00 CHECK (margem_lucro_desejada >= 0),
+  preco_venda_real NUMERIC(12, 2) CHECK (preco_venda_real >= 0),
+  custo_mao_obra_unidade NUMERIC(12, 4) NOT NULL DEFAULT 0.0000 CHECK (custo_mao_obra_unidade >= 0),
   ativo BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -421,11 +423,13 @@ WITH base AS (
     r.requer_fogo,
     r.tempo_preparo_horas,
     r.margem_lucro_desejada,
+    r.preco_venda_real,
+    r.custo_mao_obra_unidade AS mao_obra_manual_un,
     r.ativo,
     r.created_at,
     r.updated_at,
     COALESCE(cg.custo_fixo_unitario, 0.0000)::NUMERIC AS custo_fixo_un_global,
-    COALESCE(cg.custo_gas_por_lote, 0.0000)::NUMERIC AS custo_gas_lote_global,
+    COALESCE(cg.custo_gas_por_lote, 0.3000)::NUMERIC AS custo_gas_lote_global,
     COALESCE(cg.custo_mao_obra_hora, cn.custo_mao_obra_hora, 0.0000)::NUMERIC AS custo_mao_obra_hora,
     COALESCE(cn.custo_fixo_hora, 0.0000)::NUMERIC AS custo_fixo_hora,
     COALESCE(SUM(ri.quantidade_usada * i.custo_unitario), 0.00)::NUMERIC AS custo_insumos_total
@@ -448,7 +452,10 @@ calculado AS (
     (b.custo_insumos_total / b.rendimento) AS custo_insumos_un_raw,
     b.custo_fixo_un_global AS custo_fixo_un_raw,
     (CASE WHEN b.requer_fogo THEN b.custo_gas_lote_global / b.rendimento ELSE 0.0000 END) AS custo_gas_un_raw,
-    ((b.tempo_preparo_horas * b.custo_mao_obra_hora) / b.rendimento) AS custo_mao_obra_un_raw
+    (CASE
+      WHEN b.mao_obra_manual_un > 0 THEN b.mao_obra_manual_un
+      ELSE ((b.tempo_preparo_horas * b.custo_mao_obra_hora) / b.rendimento)
+    END) AS custo_mao_obra_un_raw
   FROM base b
 ),
 final AS (
@@ -456,7 +463,7 @@ final AS (
     c.*,
     (c.custo_fixo_un_raw + c.custo_gas_un_raw + c.custo_mao_obra_un_raw) AS custo_tempo_un_raw,
     (c.custo_insumos_un_raw + c.custo_fixo_un_raw + c.custo_gas_un_raw + c.custo_mao_obra_un_raw) AS custo_total_un_raw,
-    ((c.custo_insumos_un_raw + c.custo_fixo_un_raw + c.custo_gas_un_raw + c.custo_mao_obra_un_raw) * (1 + (c.margem_lucro_desejada / 100.0))) AS preco_venda_raw
+    ((c.custo_insumos_un_raw + c.custo_fixo_un_raw + c.custo_gas_un_raw + c.custo_mao_obra_un_raw) * (1 + (c.margem_lucro_desejada / 100.0))) AS preco_sugerido_raw
   FROM calculado c
 )
 SELECT
@@ -471,6 +478,8 @@ SELECT
   f.requer_fogo,
   f.tempo_preparo_horas,
   f.margem_lucro_desejada,
+  f.preco_venda_real,
+  f.mao_obra_manual_un AS custo_mao_obra_unidade_manual,
   f.ativo,
   ROUND(f.custo_fixo_hora, 4) AS custo_fixo_hora,
   ROUND(f.custo_mao_obra_hora, 4) AS custo_mao_obra_hora,
@@ -483,11 +492,11 @@ SELECT
   ROUND(f.custo_tempo_un_raw, 4) AS custo_tempo_unidade,
   ROUND(f.custo_total_un_raw, 4) AS custo_total_unitario,
   ROUND(f.custo_total_un_raw, 4) AS custo_unitario,
-  ROUND(f.preco_venda_raw, 2) AS preco_sugerido_venda,
-  ROUND(f.preco_venda_raw - f.custo_total_un_raw, 2) AS lucro_liquido_unidade,
+  ROUND(f.preco_sugerido_raw, 2) AS preco_sugerido_venda,
+  ROUND(COALESCE(f.preco_venda_real, f.preco_sugerido_raw) - f.custo_total_un_raw, 2) AS lucro_liquido_unidade,
   CASE
-    WHEN f.preco_venda_raw > 0 THEN
-      ROUND(((f.preco_venda_raw - f.custo_total_un_raw) / f.preco_venda_raw) * 100.0, 2)
+    WHEN COALESCE(f.preco_venda_real, f.preco_sugerido_raw) > 0 THEN
+      ROUND(((COALESCE(f.preco_venda_real, f.preco_sugerido_raw) - f.custo_total_un_raw) / COALESCE(f.preco_venda_real, f.preco_sugerido_raw)) * 100.0, 2)
     ELSE 0.00
   END AS porcentagem_lucro_real,
   f.created_at,

@@ -27,6 +27,7 @@ import {
   ArrowRight,
   CheckCircle2,
   Sparkles,
+  Trophy,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type {
@@ -35,6 +36,7 @@ import type {
   Insumo,
   Producao,
   ReceitaComCusto,
+  Venda,
 } from '@/types/database';
 import {
   formatCurrency,
@@ -53,9 +55,13 @@ const PIE_COLORS = ['#059669', '#dc2626'];
 export default function DashboardPage() {
   const { branding } = useBranding();
   const [period, setPeriod] = useState<PeriodFilter>('todos');
+  const [rankingSource, setRankingSource] = useState<'produzidos' | 'vendidos'>(
+    'produzidos'
+  );
   const [insumos, setInsumos] = useState<Insumo[]>([]);
   const [receitas, setReceitas] = useState<ReceitaComCusto[]>([]);
   const [producoes, setProducoes] = useState<Producao[]>([]);
+  const [vendas, setVendas] = useState<Venda[]>([]);
   const [custosFixos, setCustosFixos] = useState<CustoFixo[]>([]);
   const [financeiro, setFinanceiro] = useState<Financeiro[]>([]);
   const [loading, setLoading] = useState(true);
@@ -66,19 +72,26 @@ export default function DashboardPage() {
     async function fetchDashboard() {
       try {
         const supabase = createClient();
-        const [insRes, recRes, prodRes, fixRes, finRes] = await Promise.all([
-          supabase.from('insumos').select('*'),
-          supabase.from('vw_receitas_custos').select('*'),
-          supabase
-            .from('producao')
-            .select('*, receitas(id, nome, unidade_rendimento)')
-            .order('data_producao', { ascending: false }),
-          supabase.from('custos_fixos').select('*'),
-          supabase
-            .from('financeiro')
-            .select('*')
-            .order('data_lancamento', { ascending: false }),
-        ]);
+        const [insRes, recRes, prodRes, fixRes, finRes, vendRes] =
+          await Promise.all([
+            supabase.from('insumos').select('*'),
+            supabase.from('vw_receitas_custos').select('*'),
+            supabase
+              .from('producao')
+              .select('*, receitas(id, nome, unidade_rendimento)')
+              .order('data_producao', { ascending: false }),
+            supabase.from('custos_fixos').select('*'),
+            supabase
+              .from('financeiro')
+              .select('*')
+              .order('data_lancamento', { ascending: false }),
+            supabase
+              .from('vendas')
+              .select(
+                'id, data_venda, total_unidades, valor_total, venda_itens(receita_id, quantidade, receitas(id, nome))'
+              )
+              .order('data_venda', { ascending: false }),
+          ]);
 
         if (insRes.error) throw insRes.error;
         if (recRes.error) throw recRes.error;
@@ -92,6 +105,9 @@ export default function DashboardPage() {
           setProducoes((prodRes.data as Producao[]) ?? []);
           setCustosFixos((fixRes.data as CustoFixo[]) ?? []);
           setFinanceiro((finRes.data as Financeiro[]) ?? []);
+          if (!vendRes.error) {
+            setVendas((vendRes.data as unknown as Venda[]) ?? []);
+          }
           setError(null);
         }
       } catch (err) {
@@ -259,6 +275,46 @@ export default function DashboardPage() {
         ),
       }));
   }, [producoesFiltradas, receitas]);
+
+  // Novo Relatório: Ranking de Sabores Mais Produzidos / Mais Vendidos (Top 5)
+  const flavorRanking = useMemo(() => {
+    const totals = new Map<string, { nome: string; quantidade: number }>();
+
+    if (rankingSource === 'vendidos') {
+      for (const v of vendas) {
+        if (cutoffDate && v.data_venda < cutoffDate) continue;
+        for (const it of v.venda_itens ?? []) {
+          const nome = it.receitas?.nome ?? 'Sabor';
+          const curr = totals.get(it.receita_id) ?? { nome, quantidade: 0 };
+          curr.quantidade += Number(it.quantidade);
+          totals.set(it.receita_id, curr);
+        }
+      }
+    } else {
+      for (const p of producoesFiltradas) {
+        const nome = p.receitas?.nome ?? 'Sabor';
+        const curr = totals.get(p.receita_id) ?? { nome, quantidade: 0 };
+        curr.quantidade += Number(p.quantidade_real);
+        totals.set(p.receita_id, curr);
+      }
+    }
+
+    const sorted = Array.from(totals.values()).sort(
+      (a, b) => b.quantidade - a.quantidade
+    );
+    const totalGeral = sorted.reduce((s, x) => s + x.quantidade, 0);
+
+    return {
+      totalGeral,
+      top5: sorted.slice(0, 5).map((item, idx) => ({
+        rank: idx + 1,
+        nomeCompleto: item.nome,
+        nome: item.nome.length > 20 ? `${item.nome.slice(0, 20)}…` : item.nome,
+        Unidades: Number(item.quantidade.toFixed(2)),
+        sharePct: totalGeral > 0 ? (item.quantidade / totalGeral) * 100 : 0,
+      })),
+    };
+  }, [rankingSource, vendas, producoesFiltradas, cutoffDate]);
 
   // Gráfico 3: Entradas vs Saídas (Financeiro)
   const cashflowPieData = useMemo(() => {
@@ -666,6 +722,146 @@ export default function DashboardPage() {
                 </div>
               )}
             </div>
+          </div>
+
+          {/* Novo Relatório: Ranking de Sabores Mais Produzidos / Vendidos (Top 5) */}
+          <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-700">
+                  <Trophy className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-[#2b1b17]">
+                    Ranking de Sabores (Top 5)
+                  </h3>
+                  <p className="text-xs text-[#8c766d]">
+                    Sabores com maior volume no período selecionado (
+                    {formatNumber(flavorRanking.totalGeral)} un no total)
+                  </p>
+                </div>
+              </div>
+
+              <div className="inline-flex p-1 rounded-xl bg-[#f5efe8] self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => setRankingSource('produzidos')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    rankingSource === 'produzidos'
+                      ? 'bg-emerald-700 text-white shadow-xs'
+                      : 'text-[#6e5a53] hover:text-[#2b1b17]'
+                  }`}
+                >
+                  Mais Produzidos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRankingSource('vendidos')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    rankingSource === 'vendidos'
+                      ? 'bg-emerald-700 text-white shadow-xs'
+                      : 'text-[#6e5a53] hover:text-[#2b1b17]'
+                  }`}
+                >
+                  Mais Vendidos
+                </button>
+              </div>
+            </div>
+
+            {flavorRanking.top5.length === 0 ? (
+              <div className="py-10 text-center text-sm text-[#8c766d] bg-[#faf6f1] rounded-xl border border-dashed border-[#e2d6c8]">
+                {rankingSource === 'vendidos'
+                  ? 'Nenhuma venda registrada neste período. Registre vendas na aba Vendas ou alterne para "Mais Produzidos".'
+                  : 'Nenhum lote produzido neste período.'}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+                {/* Gráfico de Barras Horizontal */}
+                <div className="lg:col-span-7 h-60 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={flavorRanking.top5}
+                      layout="vertical"
+                      margin={{ top: 4, right: 20, left: 0, bottom: 4 }}
+                    >
+                      <CartesianGrid
+                        strokeDasharray="3 3"
+                        stroke="#f0e7dd"
+                        horizontal={false}
+                      />
+                      <XAxis
+                        type="number"
+                        tick={{ fontSize: 11, fill: '#6e5a53' }}
+                        axisLine={false}
+                        tickLine={false}
+                        tickFormatter={(val) => `${val} un`}
+                      />
+                      <YAxis
+                        type="category"
+                        dataKey="nome"
+                        width={130}
+                        tick={{ fontSize: 12, fill: '#2b1b17', fontWeight: 600 }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <Tooltip
+                        formatter={(value) => [
+                          `${formatNumber(Number(value ?? 0))} unidades`,
+                          rankingSource === 'vendidos'
+                            ? 'Vendidas'
+                            : 'Produzidas',
+                        ]}
+                        contentStyle={{
+                          borderRadius: '12px',
+                          border: '1px solid #e8ddd1',
+                        }}
+                      />
+                      <Bar
+                        dataKey="Unidades"
+                        fill="#047857"
+                        radius={[0, 8, 8, 0]}
+                        barSize={24}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+
+                {/* Lista Pódio Top 5 */}
+                <div className="lg:col-span-5 space-y-2">
+                  {flavorRanking.top5.map((item) => (
+                    <div
+                      key={item.nomeCompleto}
+                      className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#fcfaf7] border border-[#efe5da]"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-extrabold shrink-0 ${
+                            item.rank === 1
+                              ? 'bg-emerald-700 text-white'
+                              : item.rank === 2
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-[#efe5da] text-[#54413b]'
+                          }`}
+                        >
+                          #{item.rank}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-extrabold text-[#2b1b17] truncate">
+                            {item.nomeCompleto}
+                          </p>
+                          <p className="text-[11px] text-[#8c766d]">
+                            {formatPercent(item.sharePct)} do total
+                          </p>
+                        </div>
+                      </div>
+                      <span className="text-sm font-extrabold text-emerald-700 shrink-0">
+                        {formatNumber(item.Unidades)} un
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Linha inferior: Top Receitas + Últimos Lotes + Alertas */}

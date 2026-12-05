@@ -42,12 +42,15 @@ export interface Receita {
   requer_fogo: boolean;
   tempo_preparo_horas: number;
   margem_lucro_desejada: number;
+  preco_venda_real: number | null;
+  custo_mao_obra_unidade?: number;
   ativo: boolean;
   created_at: string;
   updated_at: string;
 }
 
 export interface ReceitaComCusto extends Receita {
+  custo_mao_obra_unidade_manual?: number;
   custo_fixo_hora: number;
   custo_mao_obra_hora: number;
   custo_insumos_total: number;

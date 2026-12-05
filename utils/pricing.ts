@@ -249,6 +249,7 @@ export function calculateBatchCosting(
 // ============================================================================
 export interface RecipePricingInputs {
   somaIngredientes: number;
+  somaEmbalagens?: number;
   rendimento: number;
   tempoPreparoHoras: number;
   margemLucroDesejada: number;
@@ -257,28 +258,64 @@ export interface RecipePricingInputs {
   custoGasPorLote?: number;
   custoFixoHora?: number;
   custoMaoObraHora: number;
+  custoMaoObraUnidadeManual?: number | null;
+  precoVendaReal?: number | null;
 }
 
 export interface RecipePricingBreakdown {
   custoInsumosTotal: number;
+  custoEmbalagensTotal: number;
   custoFixoTotal: number;
   custoGasTotal: number;
   custoMaoObraTotal: number;
   custoTempoTotal: number;
   custoTotalLote: number;
   custoInsumosUnidade: number;
+  custoEmbalagensUnidade: number;
   custoFixoUnidade: number;
   custoGasUnidade: number;
   custoMaoObraUnidade: number;
   custoTempoUnidade: number;
   custoTotalUnitario: number;
   precoVendaSugerido: number;
+  precoVendaAtivo: number;
   lucroLiquidoUnidade: number;
   lucroLiquidoLote: number;
   porcentagemLucroReal: number;
   shareInsumosPct: number;
   shareTempoPct: number;
   shareLucroPct: number;
+}
+
+/**
+ * Identifica insumos de embalagem (saquinhos, adesivos, etiquetas, potes)
+ * cuja quantidade no lote acompanha diretamente o rendimento da receita.
+ */
+export function isPackagingInsumo(insumo?: {
+  nome?: string | null;
+  unidade?: string | null;
+} | null): boolean {
+  if (!insumo) return false;
+  const nome = (insumo.nome ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const keywords = [
+    'saco',
+    'saquinho',
+    'embalagem',
+    'adesivo',
+    'etiqueta',
+    'pote',
+    'fitilho',
+    'laco',
+    'caixa',
+    'colher',
+  ];
+  return (
+    (insumo.unidade === 'un' && keywords.some((kw) => nome.includes(kw))) ||
+    keywords.some((kw) => nome.includes(kw))
+  );
 }
 
 export function calculateHourlyRates(
@@ -309,13 +346,17 @@ export function calculateRecipePricing(
   input: RecipePricingInputs
 ): RecipePricingBreakdown {
   const somaIngredientes = Math.max(0, Number(input.somaIngredientes) || 0);
+  const somaEmbalagens = Math.max(0, Number(input.somaEmbalagens) || 0);
   const rendimento = Math.max(0, Number(input.rendimento) || 0);
   const tempoHoras = Math.max(0, Number(input.tempoPreparoHoras) || 0);
   const margemDesejada = Math.max(0, Number(input.margemLucroDesejada) || 0);
   const custoMaoObraHora = Math.max(0, Number(input.custoMaoObraHora) || 0);
 
+  const custoInsumosTotal = somaIngredientes + somaEmbalagens;
   const custoInsumosUnidade =
     rendimento > 0 ? somaIngredientes / rendimento : 0;
+  const custoEmbalagensUnidade =
+    rendimento > 0 ? somaEmbalagens / rendimento : 0;
 
   const custoFixoUnidade =
     input.custoFixoUnitarioGlobal !== undefined
@@ -326,58 +367,75 @@ export function calculateRecipePricing(
       : 0;
 
   const custoGasTotal = input.requerFogo
-    ? Math.max(0, Number(input.custoGasPorLote) || 0)
+    ? Math.max(0, Number(input.custoGasPorLote) || 0.3)
     : 0;
   const custoGasUnidade = rendimento > 0 ? custoGasTotal / rendimento : 0;
 
-  const custoMaoObraTotal = tempoHoras * custoMaoObraHora;
-  const custoMaoObraUnidade =
-    rendimento > 0 ? custoMaoObraTotal / rendimento : 0;
+  const hasManualLabor =
+    input.custoMaoObraUnidadeManual !== undefined &&
+    input.custoMaoObraUnidadeManual !== null &&
+    Number(input.custoMaoObraUnidadeManual) >= 0;
+
+  const custoMaoObraUnidade = hasManualLabor
+    ? Number(input.custoMaoObraUnidadeManual)
+    : rendimento > 0
+    ? (tempoHoras * custoMaoObraHora) / rendimento
+    : 0;
+  const custoMaoObraTotal = custoMaoObraUnidade * rendimento;
 
   const custoFixoTotal = custoFixoUnidade * rendimento;
   const custoTempoTotal = custoFixoTotal + custoGasTotal + custoMaoObraTotal;
   const custoTempoUnidade =
     custoFixoUnidade + custoGasUnidade + custoMaoObraUnidade;
 
-  const custoTotalUnitario = custoInsumosUnidade + custoTempoUnidade;
-  const custoTotalLote = somaIngredientes + custoTempoTotal;
+  const custoTotalUnitario =
+    custoInsumosUnidade + custoEmbalagensUnidade + custoTempoUnidade;
+  const custoTotalLote = custoInsumosTotal + custoTempoTotal;
 
   const precoVendaSugerido =
     custoTotalUnitario * (1 + margemDesejada / 100);
-  const lucroLiquidoUnidade = precoVendaSugerido - custoTotalUnitario;
+
+  const hasRealPrice =
+    input.precoVendaReal !== undefined &&
+    input.precoVendaReal !== null &&
+    Number(input.precoVendaReal) > 0;
+  const precoVendaAtivo = hasRealPrice
+    ? Number(input.precoVendaReal)
+    : precoVendaSugerido;
+
+  const lucroLiquidoUnidade = precoVendaAtivo - custoTotalUnitario;
   const lucroLiquidoLote = lucroLiquidoUnidade * rendimento;
   const porcentagemLucroReal =
-    precoVendaSugerido > 0
-      ? (lucroLiquidoUnidade / precoVendaSugerido) * 100
-      : 0;
+    precoVendaAtivo > 0 ? (lucroLiquidoUnidade / precoVendaAtivo) * 100 : 0;
 
+  const denom = precoVendaAtivo > 0 ? precoVendaAtivo : custoTotalUnitario;
   const shareInsumosPct =
-    precoVendaSugerido > 0
-      ? (custoInsumosUnidade / precoVendaSugerido) * 100
+    denom > 0
+      ? ((custoInsumosUnidade + custoEmbalagensUnidade) / denom) * 100
       : 0;
-  const shareTempoPct =
-    precoVendaSugerido > 0
-      ? (custoTempoUnidade / precoVendaSugerido) * 100
-      : 0;
+  const shareTempoPct = denom > 0 ? (custoTempoUnidade / denom) * 100 : 0;
   const shareLucroPct =
-    precoVendaSugerido > 0
-      ? Math.max(0, 100 - shareInsumosPct - shareTempoPct)
+    precoVendaAtivo > 0 && lucroLiquidoUnidade > 0
+      ? (lucroLiquidoUnidade / precoVendaAtivo) * 100
       : 0;
 
   return {
-    custoInsumosTotal: somaIngredientes,
+    custoInsumosTotal,
+    custoEmbalagensTotal: somaEmbalagens,
     custoFixoTotal,
     custoGasTotal,
     custoMaoObraTotal,
     custoTempoTotal,
     custoTotalLote,
     custoInsumosUnidade,
+    custoEmbalagensUnidade,
     custoFixoUnidade,
     custoGasUnidade,
     custoMaoObraUnidade,
     custoTempoUnidade,
     custoTotalUnitario,
     precoVendaSugerido,
+    precoVendaAtivo,
     lucroLiquidoUnidade,
     lucroLiquidoLote,
     porcentagemLucroReal,

@@ -8,17 +8,18 @@ import {
   Search,
   Pencil,
   Trash2,
-  Sparkles,
-  CircleDollarSign,
   TrendingUp,
+  TrendingDown,
   Layers,
   X,
   Clock,
   Package,
   Briefcase,
-  Percent,
   SlidersHorizontal,
   Flame,
+  Box,
+  Droplets,
+  CircleDollarSign,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type {
@@ -38,6 +39,7 @@ import {
   calculateRecipePricing,
   DEFAULT_GLOBAL_CONFIG,
   formatHoursToLabel,
+  isPackagingInsumo,
 } from '@/utils/pricing';
 import { Modal } from '@/components/Modal';
 import {
@@ -76,7 +78,9 @@ interface ReceitaFormState {
   unidade_rendimento: string;
   requer_fogo: boolean;
   tempo_preparo_horas: string;
+  custo_mao_obra_unidade: string;
   margem_lucro_desejada: string;
+  preco_venda_real: string;
   ingredientes: IngredienteDraft[];
 }
 
@@ -88,7 +92,9 @@ const emptyForm: ReceitaFormState = {
   unidade_rendimento: 'un',
   requer_fogo: false,
   tempo_preparo_horas: '1',
+  custo_mao_obra_unidade: '',
   margem_lucro_desejada: '25',
+  preco_venda_real: '',
   ingredientes: [],
 };
 
@@ -225,31 +231,67 @@ export default function ReceitasPage() {
     });
   }, [receitas, search, categoryFilter]);
 
+  const rendimentoNum = Math.max(0, parseNum(form.rendimento));
+
+  // Calcula separadamente Ingredientes vs. Embalagens (multiplicadas pelo rendimento!)
+  const { somaIngredientes, somaEmbalagens } = useMemo(() => {
+    let ingSum = 0;
+    let packSum = 0;
+
+    for (const row of form.ingredientes) {
+      const insumo = insumosMap.get(row.insumo_id);
+      if (!insumo) continue;
+      if (isPackagingInsumo(insumo)) {
+        const effectiveQty = rendimentoNum > 0 ? rendimentoNum : parseNum(row.quantidade_usada);
+        packSum += effectiveQty * Number(insumo.custo_unitario);
+      } else {
+        const qtd = parseNum(row.quantidade_usada);
+        if (qtd > 0) {
+          ingSum += qtd * Number(insumo.custo_unitario);
+        }
+      }
+    }
+    return { somaIngredientes: ingSum, somaEmbalagens: packSum };
+  }, [form.ingredientes, insumosMap, rendimentoNum]);
+
+  const laborFromTimeEstimate = useMemo(() => {
+    if (rendimentoNum <= 0) return 0;
+    return (
+      (parseNum(form.tempo_preparo_horas) * globalSummary.maoDeObraHora) /
+      rendimentoNum
+    );
+  }, [form.tempo_preparo_horas, globalSummary.maoDeObraHora, rendimentoNum]);
+
   const livePricing = useMemo(() => {
-    const somaIngredientes = form.ingredientes.reduce((sum, item) => {
-      const insumo = insumosMap.get(item.insumo_id);
-      const qtd = parseNum(item.quantidade_usada);
-      if (!insumo || qtd <= 0) return sum;
-      return sum + qtd * Number(insumo.custo_unitario);
-    }, 0);
+    const manualLaborTrim = form.custo_mao_obra_unidade.trim();
+    const manualLabor =
+      manualLaborTrim !== '' ? parseNum(manualLaborTrim) : null;
+
+    const realPriceTrim = form.preco_venda_real.trim();
+    const realPrice = realPriceTrim !== '' ? parseNum(realPriceTrim) : null;
 
     return calculateRecipePricing({
       somaIngredientes,
-      rendimento: parseNum(form.rendimento),
+      somaEmbalagens,
+      rendimento: rendimentoNum,
       tempoPreparoHoras: parseNum(form.tempo_preparo_horas),
       margemLucroDesejada: parseNum(form.margem_lucro_desejada),
       requerFogo: form.requer_fogo,
       custoFixoUnitarioGlobal: globalSummary.custoFixoUnitario,
       custoGasPorLote: globalSummary.custoGasPorLote,
       custoMaoObraHora: globalSummary.maoDeObraHora,
+      custoMaoObraUnidadeManual: manualLabor,
+      precoVendaReal: realPrice,
     });
   }, [
-    form.ingredientes,
-    form.rendimento,
+    somaIngredientes,
+    somaEmbalagens,
+    rendimentoNum,
     form.tempo_preparo_horas,
     form.margem_lucro_desejada,
     form.requer_fogo,
-    insumosMap,
+    form.custo_mao_obra_unidade,
+    form.preco_venda_real,
     globalSummary,
   ]);
 
@@ -268,21 +310,55 @@ export default function ReceitasPage() {
   function openEditModal(receita: ReceitaComCusto) {
     setEditing(receita);
     const existing = ingredientesByReceita[receita.id] ?? [];
+    const rendStr = String(receita.rendimento);
+    const manualLabor = Number(
+      receita.custo_mao_obra_unidade_manual ??
+        receita.custo_mao_obra_unidade ??
+        0
+    );
+
     setForm({
       nome: receita.nome,
       categoria: receita.categoria ?? 'Gourmet',
       descricao: receita.descricao ?? '',
-      rendimento: String(receita.rendimento),
+      rendimento: rendStr,
       unidade_rendimento: receita.unidade_rendimento ?? 'un',
       requer_fogo: Boolean(receita.requer_fogo),
       tempo_preparo_horas: String(receita.tempo_preparo_horas ?? 1),
+      custo_mao_obra_unidade:
+        manualLabor > 0 ? manualLabor.toFixed(2) : '',
       margem_lucro_desejada: String(receita.margem_lucro_desejada),
-      ingredientes: existing.map((ing) => ({
-        insumo_id: ing.insumo_id,
-        quantidade_usada: String(ing.quantidade_usada),
-      })),
+      preco_venda_real:
+        receita.preco_venda_real !== null &&
+        receita.preco_venda_real !== undefined
+          ? Number(receita.preco_venda_real).toFixed(2)
+          : '',
+      ingredientes: existing.map((ing) => {
+        const insumo = insumosMap.get(ing.insumo_id);
+        return {
+          insumo_id: ing.insumo_id,
+          quantidade_usada: isPackagingInsumo(insumo)
+            ? rendStr
+            : String(ing.quantidade_usada),
+        };
+      }),
     });
     setModalOpen(true);
+  }
+
+  function handleRendimentoChange(nextRendimento: string) {
+    setForm((prev) => ({
+      ...prev,
+      rendimento: nextRendimento,
+      // Sincroniza automaticamente a quantidade de todas as embalagens com o novo rendimento
+      ingredientes: prev.ingredientes.map((row) => {
+        const insumo = insumosMap.get(row.insumo_id);
+        if (isPackagingInsumo(insumo)) {
+          return { ...row, quantidade_usada: nextRendimento };
+        }
+        return row;
+      }),
+    }));
   }
 
   function addIngredientRow() {
@@ -293,7 +369,12 @@ export default function ReceitasPage() {
       ...prev,
       ingredientes: [
         ...prev.ingredientes,
-        { insumo_id: nextInsumo.id, quantidade_usada: '' },
+        {
+          insumo_id: nextInsumo.id,
+          quantidade_usada: isPackagingInsumo(nextInsumo)
+            ? prev.rendimento
+            : '',
+        },
       ],
     }));
   }
@@ -304,7 +385,14 @@ export default function ReceitasPage() {
   ) {
     setForm((prev) => {
       const next = [...prev.ingredientes];
-      next[index] = { ...next[index], ...patch };
+      const updated = { ...next[index], ...patch };
+      if (patch.insumo_id) {
+        const chosen = insumosMap.get(patch.insumo_id);
+        if (isPackagingInsumo(chosen)) {
+          updated.quantidade_usada = prev.rendimento;
+        }
+      }
+      next[index] = updated;
       return { ...prev, ingredientes: next };
     });
   }
@@ -323,6 +411,14 @@ export default function ReceitasPage() {
     const rendimento = parseNum(form.rendimento);
     const tempoHoras = parseNum(form.tempo_preparo_horas);
     const margem = parseNum(form.margem_lucro_desejada);
+    const laborManual =
+      form.custo_mao_obra_unidade.trim() !== ''
+        ? Math.max(0, parseNum(form.custo_mao_obra_unidade))
+        : 0;
+    const precoReal =
+      form.preco_venda_real.trim() !== ''
+        ? Math.max(0, parseNum(form.preco_venda_real))
+        : null;
 
     if (!form.nome.trim()) {
       setFeedback({ type: 'error', message: 'Informe o nome da receita.' });
@@ -350,11 +446,14 @@ export default function ReceitasPage() {
       return;
     }
 
-    // Agrupa ingredientes (evita duplicatas do mesmo insumo)
+    // Agrupa ingredientes; embalagens sempre salvam com quantidade = rendimento
     const aggregated = new Map<string, number>();
     for (const row of form.ingredientes) {
       if (!row.insumo_id) continue;
-      const qtd = parseNum(row.quantidade_usada);
+      const insumo = insumosMap.get(row.insumo_id);
+      const qtd = isPackagingInsumo(insumo)
+        ? rendimento
+        : parseNum(row.quantidade_usada);
       if (qtd <= 0) continue;
       aggregated.set(row.insumo_id, (aggregated.get(row.insumo_id) ?? 0) + qtd);
     }
@@ -371,7 +470,9 @@ export default function ReceitasPage() {
         unidade_rendimento: form.unidade_rendimento.trim() || 'un',
         requer_fogo: form.requer_fogo,
         tempo_preparo_horas: tempoHoras,
+        custo_mao_obra_unidade: laborManual,
         margem_lucro_desejada: margem,
+        preco_venda_real: precoReal,
       };
 
       let receitaId = editing?.id;
@@ -415,17 +516,25 @@ export default function ReceitasPage() {
       setFeedback({
         type: 'success',
         message: editing
-          ? `Receita "${receitaPayload.nome}" atualizada com precificação por Custo/Hora!`
-          : `Receita "${receitaPayload.nome}" criada com precificação automática!`,
+          ? `Receita "${receitaPayload.nome}" atualizada com sucesso!`
+          : `Receita "${receitaPayload.nome}" criada com sucesso!`,
       });
       setModalOpen(false);
       setRefreshKey((k) => k + 1);
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        message:
-          err instanceof Error ? err.message : 'Erro ao salvar receita.',
-      });
+      const msg = err instanceof Error ? err.message : 'Erro ao salvar receita.';
+      if (
+        msg.toLowerCase().includes('preco_venda_real') ||
+        msg.toLowerCase().includes('custo_mao_obra_unidade')
+      ) {
+        setFeedback({
+          type: 'error',
+          message:
+            'Execute primeiro o script SQL 008 (colunas preco_venda_real e custo_mao_obra_unidade) no SQL Editor do Supabase e tente salvar novamente.',
+        });
+      } else {
+        setFeedback({ type: 'error', message: msg });
+      }
     } finally {
       setSaving(false);
     }
@@ -468,6 +577,8 @@ export default function ReceitasPage() {
     }
   }
 
+  const lucroPositivo = livePricing.lucroLiquidoUnidade >= 0;
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -477,8 +588,9 @@ export default function ReceitasPage() {
             Receitas & Precificação
           </h1>
           <p className="text-sm text-[#6e5a53] mt-1">
-            Precificação completa somando insumos, custos fixos rateados por
-            hora e sua mão de obra (pró-labore).
+            Defina seu preço real de venda e acompanhe o lucro líquido real por
+            unidade com embalagens proporcionais ao rendimento e rateios de
+            Petrolina-PE.
           </p>
         </div>
         <button
@@ -505,22 +617,22 @@ export default function ReceitasPage() {
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
             <span className="inline-flex items-center gap-1.5 font-extrabold text-[#2b1b17]">
               <Clock className="w-4 h-4 text-brand" />
-              Custos Globais ativos:
+              Base Técnica Petrolina-PE:
             </span>
             <span className="text-[#54413b]">
-              Água/Luz:{' '}
+              Rateio Água/Luz:{' '}
               <strong className="text-[#2b1b17]">
                 {formatUnitCost(globalSummary.custoFixoUnitario)}/un
               </strong>
             </span>
             <span className="text-[#54413b]">
-              Gás/lote:{' '}
+              Gás (se vai ao fogo):{' '}
               <strong className="text-[#2b1b17]">
-                {formatCurrency(globalSummary.custoGasPorLote)}
+                {formatCurrency(globalSummary.custoGasPorLote)}/lote
               </strong>
             </span>
             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-brand-soft text-brand font-bold">
-              Mão de Obra: {formatCurrency(globalSummary.maoDeObraHora)}/h
+              Mão de Obra base: {formatCurrency(globalSummary.maoDeObraHora)}/h
             </span>
           </div>
           <Link
@@ -529,21 +641,6 @@ export default function ReceitasPage() {
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>Ajustar Custos Globais</span>
-          </Link>
-        </div>
-      )}
-
-      {insumos.length === 0 && !loading && (
-        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-amber-900">
-          <p>
-            <strong>Dica:</strong> Cadastre seus insumos primeiro para poder
-            adicioná-los nas suas receitas e calcular o custo automaticamente.
-          </p>
-          <Link
-            href="/insumos"
-            className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 transition-colors"
-          >
-            Ir para Insumos
           </Link>
         </div>
       )}
@@ -587,7 +684,7 @@ export default function ReceitasPage() {
           }
           description={
             receitas.length === 0
-              ? 'Crie sua primeira receita (ex: Dindin de Ninho com Nutella) selecionando os insumos, o tempo de preparo e a margem desejada.'
+              ? 'Crie sua primeira receita informando os insumos, embalagens e o preço real de venda.'
               : 'Tente buscar por outro nome ou categoria.'
           }
           actionLabel={
@@ -599,6 +696,19 @@ export default function ReceitasPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {filteredReceitas.map((receita) => {
             const ings = ingredientesByReceita[receita.id] ?? [];
+            const precoReal =
+              receita.preco_venda_real !== null &&
+              receita.preco_venda_real !== undefined &&
+              Number(receita.preco_venda_real) > 0
+                ? Number(receita.preco_venda_real)
+                : Number(receita.preco_sugerido_venda);
+            const isRealDefined =
+              receita.preco_venda_real !== null &&
+              receita.preco_venda_real !== undefined &&
+              Number(receita.preco_venda_real) > 0;
+            const lucroReal = precoReal - Number(receita.custo_total_unitario);
+            const margemReal = precoReal > 0 ? (lucroReal / precoReal) * 100 : 0;
+            const isProfit = lucroReal >= 0;
 
             return (
               <div
@@ -627,11 +737,6 @@ export default function ReceitasPage() {
                       <h3 className="text-lg font-extrabold text-[#2b1b17] mt-1.5">
                         {receita.nome}
                       </h3>
-                      {receita.descricao && (
-                        <p className="text-xs text-[#7c675f] mt-0.5 line-clamp-2">
-                          {receita.descricao}
-                        </p>
-                      )}
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       <button
@@ -653,103 +758,122 @@ export default function ReceitasPage() {
                     </div>
                   </div>
 
-                  {/* Quebra de Custo Unitário */}
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="p-2.5 rounded-xl bg-[#faf6f1] border border-[#efe5da]">
+                  {/* FOCO PRINCIPAL: Preço de Venda Real + Lucro Real em Destaque */}
+                  <div
+                    className={`p-4 rounded-2xl border ${
+                      isProfit
+                        ? 'bg-emerald-50/75 border-emerald-200'
+                        : 'bg-red-50/80 border-red-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-[#54413b]">
+                          {isRealDefined
+                            ? 'Preço de Venda Real'
+                            : 'Preço Base (sem real definido)'}
+                        </p>
+                        <p className="text-xl font-extrabold text-[#2b1b17] mt-0.5">
+                          {formatCurrency(precoReal)}
+                          <span className="text-xs font-semibold text-[#8c766d] ml-1">
+                            /{receita.unidade_rendimento}
+                          </span>
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p
+                          className={`text-[11px] font-bold uppercase tracking-wider ${
+                            isProfit ? 'text-emerald-700' : 'text-red-700'
+                          }`}
+                        >
+                          Lucro Real
+                        </p>
+                        <p
+                          className={`text-xl font-extrabold mt-0.5 ${
+                            isProfit ? 'text-emerald-700' : 'text-red-700'
+                          }`}
+                        >
+                          {formatCurrency(lucroReal)}
+                        </p>
+                        <span
+                          className={`inline-block text-[11px] font-extrabold px-2 py-0.5 rounded-full ${
+                            isProfit
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-red-100 text-red-800'
+                          }`}
+                        >
+                          {formatPercent(margemReal)} margem real
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Preço Sugerido discreto / secundário */}
+                    <div className="mt-2.5 pt-2 border-t border-black/10 flex items-center justify-between text-[11px] text-[#6e5a53]">
+                      <span>
+                        Custo Total Unitário:{' '}
+                        <strong className="text-[#2b1b17]">
+                          {formatCurrency(receita.custo_total_unitario)}
+                        </strong>
+                      </span>
+                      <span>
+                        Sugerido:{' '}
+                        <strong className="text-[#54413b]">
+                          {formatCurrency(receita.preco_sugerido_venda)}
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Quebra compacta */}
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="p-2 rounded-xl bg-[#faf6f1] border border-[#efe5da]">
                       <p className="text-[10px] font-bold uppercase text-[#8c766d]">
                         Insumos/un
                       </p>
-                      <p className="text-sm font-extrabold text-[#2b1b17] mt-0.5">
+                      <p className="text-xs font-extrabold text-[#2b1b17] mt-0.5">
                         {formatCurrency(receita.custo_insumos_unidade)}
                       </p>
                     </div>
-                    <div className="p-2.5 rounded-xl bg-[#faf6f1] border border-[#efe5da]">
+                    <div className="p-2 rounded-xl bg-[#faf6f1] border border-[#efe5da]">
                       <p className="text-[10px] font-bold uppercase text-[#8c766d]">
-                        Fixo+M.O./un
+                        Fixo+Gás
                       </p>
-                      <p className="text-sm font-extrabold text-[#2b1b17] mt-0.5">
-                        {formatCurrency(receita.custo_tempo_unidade)}
-                      </p>
-                    </div>
-                    <div className="p-2.5 rounded-xl bg-[#faf6f1] border border-[#efe5da]">
-                      <p className="text-[10px] font-bold uppercase text-[#8c766d]">
-                        Custo Total/un
-                      </p>
-                      <p className="text-sm font-extrabold text-brand mt-0.5">
-                        {formatCurrency(receita.custo_total_unitario)}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Preço Sugerido + Lucro Real */}
-                  <div className="p-3.5 rounded-xl bg-gradient-to-r from-emerald-50 to-teal-50/70 border border-emerald-200/80 flex items-center justify-between gap-2">
-                    <div>
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 flex items-center gap-1">
-                        <Sparkles className="w-3.5 h-3.5" />
-                        Preço Sugerido
-                      </p>
-                      <p className="text-xs text-emerald-800/85 mt-0.5">
-                        Lucro:{' '}
-                        <strong>
-                          {formatCurrency(receita.lucro_liquido_unidade)}
-                        </strong>{' '}
-                        ({formatPercent(receita.porcentagem_lucro_real)} real)
-                      </p>
-                    </div>
-                    <p className="text-xl font-extrabold text-emerald-700 shrink-0">
-                      {formatCurrency(receita.preco_sugerido_venda)}
-                    </p>
-                  </div>
-
-                  {/* Rodapé de rendimento + ingredientes */}
-                  <div>
-                    <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#8c766d] mb-2">
-                      <span className="flex items-center gap-1.5">
-                        <Layers className="w-3.5 h-3.5" />
-                        Ingredientes ({ings.length})
-                      </span>
-                      <span>
-                        Rende {formatNumber(receita.rendimento)}{' '}
-                        {receita.unidade_rendimento}
-                      </span>
-                    </div>
-                    {ings.length === 0 ? (
-                      <p className="text-xs text-[#9c867c] italic">
-                        Nenhum ingrediente vinculado ainda.
-                      </p>
-                    ) : (
-                      <ul className="space-y-1">
-                        {ings.slice(0, 3).map((ing) => (
-                          <li
-                            key={ing.id}
-                            className="flex items-center justify-between text-xs text-[#54413b]"
-                          >
-                            <span className="truncate pr-2">
-                              {ing.insumos?.nome ?? 'Insumo'}
-                            </span>
-                            <span className="font-semibold text-[#2b1b17] shrink-0">
-                              {formatNumber(ing.quantidade_usada)}{' '}
-                              {ing.insumos?.unidade ?? ''}
-                            </span>
-                          </li>
-                        ))}
-                        {ings.length > 3 && (
-                          <li className="text-xs font-semibold text-brand pt-0.5">
-                            + {ings.length - 3} ingrediente(s)
-                          </li>
+                      <p className="text-xs font-extrabold text-[#2b1b17] mt-0.5">
+                        {formatCurrency(
+                          Number(receita.custo_fixo_unidade) +
+                            Number(receita.custo_gas_unidade || 0)
                         )}
-                      </ul>
-                    )}
+                      </p>
+                    </div>
+                    <div className="p-2 rounded-xl bg-[#faf6f1] border border-[#efe5da]">
+                      <p className="text-[10px] font-bold uppercase text-[#8c766d]">
+                        Mão de Obra
+                      </p>
+                      <p className="text-xs font-extrabold text-[#2b1b17] mt-0.5">
+                        {formatCurrency(receita.custo_mao_obra_unidade)}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Ingredientes */}
+                  <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#8c766d]">
+                    <span className="flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5" />
+                      {ings.length} ingrediente(s)
+                    </span>
+                    <span>
+                      Rende {formatNumber(receita.rendimento)}{' '}
+                      {receita.unidade_rendimento}
+                    </span>
                   </div>
                 </div>
 
-                {/* Botão rápido de detalhamento */}
                 <button
                   type="button"
                   onClick={() => openEditModal(receita)}
                   className="w-full py-2.5 px-5 bg-[#fcfaf7] hover:bg-brand-soft border-t border-[#f0e7dd] text-xs font-bold text-[#5b4740] hover:text-brand transition-colors cursor-pointer"
                 >
-                  Abrir Detalhamento Completo & Editar
+                  Editar Preço Real & Ficha Técnica
                 </button>
               </div>
             );
@@ -757,12 +881,12 @@ export default function ReceitasPage() {
         </div>
       )}
 
-      {/* Modal Construtor de Receita + Card de Detalhamento Estilo Dashboard */}
+      {/* Modal Construtor de Receita */}
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editing ? 'Detalhamento & Edição da Receita' : 'Nova Receita'}
-        subtitle="Informe os ingredientes, o tempo de preparo e a margem desejada para ver a formação completa do preço."
+        title={editing ? 'Precificação & Edição da Receita' : 'Nova Receita'}
+        subtitle="Informe o rendimento, os ingredientes, a mão de obra por unidade e o seu preço real de venda."
         maxWidthClass="max-w-3xl"
       >
         <form onSubmit={handleSave} className="space-y-5">
@@ -802,11 +926,11 @@ export default function ReceitasPage() {
             </div>
           </div>
 
-          {/* Linha 2: Rendimento + Unidade + Tempo de Preparo + Margem */}
+          {/* Linha 2: Rendimento + Mão de Obra/un + Tempo + Margem */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
               <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-                Rendimento *
+                Rendimento ({form.unidade_rendimento || 'un'}) *
               </label>
               <input
                 type="number"
@@ -814,80 +938,88 @@ export default function ReceitasPage() {
                 min="0.01"
                 required
                 value={form.rendimento}
-                onChange={(e) =>
-                  setForm({ ...form, rendimento: e.target.value })
-                }
+                onChange={(e) => handleRendimentoChange(e.target.value)}
                 placeholder="Ex: 12"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm font-bold"
               />
+              <p className="text-[11px] text-[#8c766d] mt-1">
+                Atualiza embalagens (× {formatNumber(rendimentoNum)})
+              </p>
             </div>
 
             <div>
               <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-                Unidade
+                Mão de Obra / un (R$)
               </label>
               <input
-                type="text"
-                value={form.unidade_rendimento}
+                type="number"
+                step="0.01"
+                min="0"
+                value={form.custo_mao_obra_unidade}
                 onChange={(e) =>
-                  setForm({ ...form, unidade_rendimento: e.target.value })
+                  setForm({ ...form, custo_mao_obra_unidade: e.target.value })
                 }
-                placeholder="un, pote..."
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
+                placeholder={laborFromTimeEstimate.toFixed(2)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm font-bold"
               />
+              <button
+                type="button"
+                onClick={() =>
+                  setForm({
+                    ...form,
+                    custo_mao_obra_unidade: laborFromTimeEstimate.toFixed(2),
+                  })
+                }
+                className="text-[11px] font-bold text-brand hover:underline mt-1 cursor-pointer"
+              >
+                Pelo tempo: {formatCurrency(laborFromTimeEstimate)}/un
+              </button>
             </div>
 
             <div>
               <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-                Tempo de Preparo (h) *
+                Tempo Preparo (h)
               </label>
               <input
                 type="number"
                 step="0.05"
                 min="0"
-                required
                 value={form.tempo_preparo_horas}
                 onChange={(e) =>
                   setForm({ ...form, tempo_preparo_horas: e.target.value })
                 }
-                placeholder="Ex: 1 ou 0.5"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
               <p className="text-[11px] text-[#8c766d] mt-1">
-                Equivale a{' '}
-                <strong>
-                  {formatHoursToLabel(parseNum(form.tempo_preparo_horas))}
-                </strong>
+                {formatHoursToLabel(parseNum(form.tempo_preparo_horas))}
               </p>
             </div>
 
             <div>
               <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-                Margem de Lucro (%) *
+                Margem Sugerida (%)
               </label>
               <input
                 type="number"
                 step="0.5"
                 min="0"
-                required
                 value={form.margem_lucro_desejada}
                 onChange={(e) =>
                   setForm({ ...form, margem_lucro_desejada: e.target.value })
                 }
-                placeholder="Ex: 25"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
               <p className="text-[11px] text-[#8c766d] mt-1">
-                Sobre o custo total
+                Referência p/ sugerido
               </p>
             </div>
           </div>
 
-          {/* Atalhos rápidos de tempo + Toggle Requer Fogo */}
+          {/* Atalhos de tempo + Toggle Vai ao Fogo (Gás R$ 0,30 / rendimento) */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] font-bold text-[#8c766d] mr-1">
-                Atalhos de tempo:
+                Tempo:
               </span>
               {TEMPO_PRESETS.map((preset) => {
                 const active =
@@ -928,31 +1060,26 @@ export default function ReceitasPage() {
               <Flame className="w-4 h-4" />
               <span>
                 {form.requer_fogo
-                  ? 'Vai ao fogo (Soma Gás)'
+                  ? `Vai ao fogo (+${formatCurrency(
+                      globalSummary.custoGasPorLote
+                    )} / lote)`
                   : 'Não vai ao fogo'}
               </span>
             </button>
           </div>
 
-          <div>
-            <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-              Observações / Modo de Preparo (opcional)
-            </label>
-            <input
-              type="text"
-              value={form.descricao}
-              onChange={(e) => setForm({ ...form, descricao: e.target.value })}
-              placeholder="Ex: Usar 15g de Nutella em cada saquinho antes de encher..."
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
-            />
-          </div>
-
-          {/* Lista Dinâmica de Ingredientes */}
+          {/* Lista Dinâmica de Ingredientes & Embalagens */}
           <div className="space-y-3 pt-1">
             <div className="flex items-center justify-between">
-              <label className="text-sm font-bold text-[#2b1b17]">
-                Ingredientes da Receita ({form.ingredientes.length})
-              </label>
+              <div>
+                <label className="text-sm font-bold text-[#2b1b17]">
+                  Ingredientes & Embalagens ({form.ingredientes.length})
+                </label>
+                <p className="text-[11px] text-[#8c766d]">
+                  Embalagens (saquinhos/adesivos) multiplicam automaticamente
+                  pelo rendimento ({formatNumber(rendimentoNum)} un).
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={addIngredientRow}
@@ -960,35 +1087,37 @@ export default function ReceitasPage() {
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-brand-soft hover:bg-brand-soft-hover text-brand text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Adicionar Ingrediente</span>
+                <span>Adicionar Item</span>
               </button>
             </div>
 
-            {insumos.length === 0 ? (
+            {form.ingredientes.length === 0 ? (
               <p className="text-xs text-[#8c766d] bg-[#faf6f1] p-3 rounded-xl border border-[#efe5da]">
-                Você ainda não cadastrou nenhum insumo. Cadastre os insumos na
-                aba Insumos para vinculá-los aqui.
-              </p>
-            ) : form.ingredientes.length === 0 ? (
-              <p className="text-xs text-[#8c766d] bg-[#faf6f1] p-3 rounded-xl border border-[#efe5da]">
-                Clique em &ldquo;Adicionar Ingrediente&rdquo; para montar a
-                ficha técnica.
+                Clique em &ldquo;Adicionar Item&rdquo; para montar a ficha
+                técnica.
               </p>
             ) : (
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 {form.ingredientes.map((row, index) => {
                   const insumo = insumosMap.get(row.insumo_id);
-                  const qtd = parseNum(row.quantidade_usada);
+                  const isPack = isPackagingInsumo(insumo);
+                  const effectiveQty = isPack
+                    ? rendimentoNum
+                    : parseNum(row.quantidade_usada);
                   const subtotal = insumo
-                    ? qtd * Number(insumo.custo_unitario)
+                    ? effectiveQty * Number(insumo.custo_unitario)
                     : 0;
 
                   return (
                     <div
                       key={index}
-                      className="grid grid-cols-12 gap-2 items-center p-2.5 rounded-xl bg-[#faf6f1] border border-[#efe5da]"
+                      className={`grid grid-cols-12 gap-2 items-center p-2.5 rounded-xl border ${
+                        isPack
+                          ? 'bg-purple-50/50 border-purple-200'
+                          : 'bg-[#faf6f1] border-[#efe5da]'
+                      }`}
                     >
-                      <div className="col-span-12 sm:col-span-6">
+                      <div className="col-span-12 sm:col-span-5">
                         <select
                           value={row.insumo_id}
                           onChange={(e) =>
@@ -1005,6 +1134,13 @@ export default function ReceitasPage() {
                             </option>
                           ))}
                         </select>
+                        {isPack && (
+                          <p className="text-[10px] font-bold text-purple-700 mt-1 flex items-center gap-1">
+                            <Box className="w-3 h-3" />
+                            Embalagem: {formatNumber(rendimentoNum)} un ×{' '}
+                            {formatUnitCost(insumo?.custo_unitario)}
+                          </p>
+                        )}
                       </div>
 
                       <div className="col-span-6 sm:col-span-3 relative">
@@ -1012,23 +1148,33 @@ export default function ReceitasPage() {
                           type="number"
                           step="any"
                           min="0"
-                          value={row.quantidade_usada}
+                          disabled={isPack}
+                          value={
+                            isPack ? form.rendimento : row.quantidade_usada
+                          }
                           onChange={(e) =>
                             updateIngredientRow(index, {
                               quantidade_usada: e.target.value,
                             })
                           }
                           placeholder="Qtd."
-                          className="w-full pl-3 pr-10 py-2 rounded-lg border border-[#e2d6c8] bg-white text-sm focus:outline-none focus:border-brand"
+                          className={`w-full pl-3 pr-10 py-2 rounded-lg border text-sm focus:outline-none focus:border-brand ${
+                            isPack
+                              ? 'border-purple-200 bg-purple-50 text-purple-900 font-bold cursor-not-allowed'
+                              : 'border-[#e2d6c8] bg-white'
+                          }`}
                         />
                         <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-[#8c766d]">
                           {insumo?.unidade ?? ''}
                         </span>
                       </div>
 
-                      <div className="col-span-4 sm:col-span-2 text-right">
-                        <span className="text-xs font-bold text-[#2b1b17]">
+                      <div className="col-span-4 sm:col-span-3 text-right">
+                        <span className="text-xs font-extrabold text-[#2b1b17]">
                           {formatCurrency(subtotal)}
+                        </span>
+                        <span className="block text-[10px] text-[#8c766d]">
+                          no lote
                         </span>
                       </div>
 
@@ -1037,7 +1183,7 @@ export default function ReceitasPage() {
                           type="button"
                           onClick={() => removeIngredientRow(index)}
                           className="p-1.5 rounded-lg text-[#8c766d] hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                          title="Remover ingrediente"
+                          title="Remover item"
                         >
                           <X className="w-4 h-4" />
                         </button>
@@ -1045,173 +1191,186 @@ export default function ReceitasPage() {
                     </div>
                   );
                 })}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#fcfaf7] border border-[#efe5da] text-xs text-[#54413b]">
+                  <span>
+                    Ingredientes no lote:{' '}
+                    <strong>{formatCurrency(somaIngredientes)}</strong>
+                  </span>
+                  <span>
+                    Embalagens ({formatNumber(rendimentoNum)} un):{' '}
+                    <strong className="text-purple-700">
+                      {formatCurrency(somaEmbalagens)}
+                    </strong>
+                  </span>
+                </div>
               </div>
             )}
           </div>
 
           {/* ============================================================== */}
-          {/* CARD DE DETALHAMENTO ESTILO DASHBOARD (CUSTO POR HORA + LUCRO) */}
+          {/* FOCO PRINCIPAL: PREÇO DE VENDA REAL + DESTAQUE DE LUCRO REAL   */}
           {/* ============================================================== */}
-          <div className="rounded-2xl border border-[#e8ddd1] bg-[#fcfaf7] overflow-hidden shadow-xs">
-            {/* Faixa Superior: Preço Sugerido + Custo Total */}
-            <div className="brand-hero-gradient px-5 py-4 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-white/80 flex items-center gap-1.5">
-                  <CircleDollarSign className="w-3.5 h-3.5 text-amber-300" />
-                  Preço de Venda Sugerido (por {form.unidade_rendimento || 'un'})
-                </p>
-                <p className="text-3xl font-extrabold text-amber-300 mt-1">
-                  {formatCurrency(livePricing.precoVendaSugerido)}
-                </p>
-              </div>
-              <div className="flex items-center gap-5 text-right">
+          <div className="rounded-2xl border border-[#e8ddd1] bg-[#fcfaf7] p-5 space-y-4 shadow-xs">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+              {/* Input Preço de Venda Real (5/12) */}
+              <div className="md:col-span-5 bg-white rounded-2xl border border-[#e5d9cc] p-4 flex flex-col justify-between space-y-3">
                 <div>
-                  <p className="text-[11px] text-white/75 font-semibold">
-                    Custo Total Unitário
-                  </p>
-                  <p className="text-lg font-extrabold text-white">
-                    {formatCurrency(livePricing.custoTotalUnitario)}
-                  </p>
+                  <label
+                    htmlFor="preco-venda-real"
+                    className="flex items-center gap-1.5 text-sm font-extrabold text-[#2b1b17] mb-1.5"
+                  >
+                    <CircleDollarSign className="w-4 h-4 text-brand" />
+                    Preço de Venda Real (R$)
+                  </label>
+                  <input
+                    id="preco-venda-real"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={form.preco_venda_real}
+                    onChange={(e) =>
+                      setForm({ ...form, preco_venda_real: e.target.value })
+                    }
+                    placeholder={livePricing.precoVendaSugerido.toFixed(2)}
+                    className="w-full px-4 py-3 rounded-xl border-2 border-brand/40 bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-xl font-extrabold text-[#2b1b17]"
+                  />
                 </div>
-                <div className="pl-5 border-l border-white/20">
-                  <p className="text-[11px] text-white/75 font-semibold">
-                    Custo da Receita (Lote)
-                  </p>
-                  <p className="text-lg font-extrabold text-white">
-                    {formatCurrency(livePricing.custoTotalLote)}
-                  </p>
+
+                {/* Preço Sugerido discreto / secundário */}
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#f3ebe2] text-xs text-[#7c675f]">
+                  <span>
+                    Sugerido ({form.margem_lucro_desejada || '0'}%):{' '}
+                    <strong className="text-[#54413b]">
+                      {formatCurrency(livePricing.precoVendaSugerido)}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        preco_venda_real:
+                          livePricing.precoVendaSugerido.toFixed(2),
+                      })
+                    }
+                    className="text-xs font-bold text-brand hover:underline cursor-pointer"
+                  >
+                    Aplicar
+                  </button>
+                </div>
+              </div>
+
+              {/* Destaque do Lucro Real + Margem Real (7/12) */}
+              <div
+                className={`md:col-span-7 rounded-2xl p-5 border-2 flex flex-col justify-between ${
+                  lucroPositivo
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                    : 'bg-red-50 border-red-300 text-red-950'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p
+                      className={`text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5 ${
+                        lucroPositivo ? 'text-emerald-700' : 'text-red-700'
+                      }`}
+                    >
+                      {lucroPositivo ? (
+                        <TrendingUp className="w-4 h-4" />
+                      ) : (
+                        <TrendingDown className="w-4 h-4" />
+                      )}
+                      Lucro Real por Unidade
+                    </p>
+                    <p
+                      className={`text-3xl font-extrabold mt-1 ${
+                        lucroPositivo ? 'text-emerald-700' : 'text-red-700'
+                      }`}
+                    >
+                      {formatCurrency(livePricing.lucroLiquidoUnidade)}
+                    </p>
+                  </div>
+
+                  <div className="text-right">
+                    <p
+                      className={`text-xs font-extrabold uppercase tracking-wider ${
+                        lucroPositivo ? 'text-emerald-700' : 'text-red-700'
+                      }`}
+                    >
+                      Margem Real
+                    </p>
+                    <p
+                      className={`text-3xl font-extrabold mt-1 ${
+                        lucroPositivo ? 'text-emerald-700' : 'text-red-700'
+                      }`}
+                    >
+                      {formatPercent(livePricing.porcentagemLucroReal)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 mt-4 pt-3 border-t border-black/10 text-xs">
+                  <div>
+                    <span className="opacity-75">Custo Total Unitário</span>
+                    <p className="font-extrabold text-sm">
+                      {formatCurrency(livePricing.custoTotalUnitario)} / un
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <span className="opacity-75">
+                      Lucro Real do Lote ({formatNumber(rendimentoNum)} un)
+                    </span>
+                    <p className="font-extrabold text-sm">
+                      {formatCurrency(livePricing.lucroLiquidoLote)}
+                    </p>
+                  </div>
                 </div>
               </div>
             </div>
 
-            <div className="p-5 space-y-4">
-              {/* Barra Visual de Composição do Preço */}
-              {livePricing.precoVendaSugerido > 0 && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-[11px] font-bold text-[#6e5a53]">
-                    <span>Composição do Preço de Venda</span>
-                    <span>100%</span>
-                  </div>
-                  <div className="h-3 w-full rounded-full overflow-hidden flex bg-[#ede4da]">
-                    <div
-                      className="bg-amber-500 transition-all duration-300"
-                      style={{ width: `${livePricing.shareInsumosPct}%` }}
-                      title={`Insumos: ${formatPercent(
-                        livePricing.shareInsumosPct
-                      )}`}
-                    />
-                    <div
-                      className="bg-blue-500 transition-all duration-300"
-                      style={{ width: `${livePricing.shareTempoPct}%` }}
-                      title={`Custo Fixo + Mão de Obra: ${formatPercent(
-                        livePricing.shareTempoPct
-                      )}`}
-                    />
-                    <div
-                      className="bg-emerald-500 transition-all duration-300"
-                      style={{ width: `${livePricing.shareLucroPct}%` }}
-                      title={`Lucro Líquido Real: ${formatPercent(
-                        livePricing.shareLucroPct
-                      )}`}
-                    />
-                  </div>
-                  <div className="flex flex-wrap items-center gap-4 text-[11px] text-[#6e5a53]">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-                      Insumos ({formatPercent(livePricing.shareInsumosPct)})
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-blue-500" />
-                      Fixo + Mão de Obra (
-                      {formatPercent(livePricing.shareTempoPct)})
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                      Lucro Líquido Real (
-                      {formatPercent(livePricing.porcentagemLucroReal)})
-                    </span>
-                  </div>
-                </div>
-              )}
+            {/* Quebra dos 4 componentes de custo unitário */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+              <div className="p-3 rounded-xl bg-white border border-[#eae0d5]">
+                <p className="text-[10px] font-bold uppercase text-amber-700 flex items-center gap-1">
+                  <Package className="w-3.5 h-3.5" />
+                  Insumos / un
+                </p>
+                <p className="text-sm font-extrabold text-[#2b1b17] mt-1">
+                  {formatCurrency(livePricing.custoInsumosUnidade)}
+                </p>
+              </div>
 
-              {/* 4 Blocos de Detalhamento Exato */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                {/* 1. Custo de Insumos */}
-                <div className="p-3.5 rounded-xl bg-white border border-[#eae0d5] space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700">
-                      Custo de Insumos
-                    </span>
-                    <Package className="w-4 h-4 text-amber-600" />
-                  </div>
-                  <p className="text-lg font-extrabold text-[#2b1b17]">
-                    {formatCurrency(livePricing.custoInsumosUnidade)}
-                    <span className="text-[11px] font-semibold text-[#8c766d] ml-1">
-                      /un
-                    </span>
-                  </p>
-                  <p className="text-[11px] text-[#8c766d]">
-                    Lote: {formatCurrency(livePricing.custoInsumosTotal)}
-                  </p>
-                </div>
+              <div className="p-3 rounded-xl bg-white border border-[#eae0d5]">
+                <p className="text-[10px] font-bold uppercase text-purple-700 flex items-center gap-1">
+                  <Box className="w-3.5 h-3.5" />
+                  Embalagem / un
+                </p>
+                <p className="text-sm font-extrabold text-[#2b1b17] mt-1">
+                  {formatUnitCost(livePricing.custoEmbalagensUnidade)}
+                </p>
+              </div>
 
-                {/* 2. Custo Fixo + Mão de Obra */}
-                <div className="p-3.5 rounded-xl bg-white border border-[#eae0d5] space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700">
-                      Fixo + Mão de Obra
-                    </span>
-                    <Briefcase className="w-4 h-4 text-blue-600" />
-                  </div>
-                  <p className="text-lg font-extrabold text-[#2b1b17]">
-                    {formatCurrency(livePricing.custoTempoUnidade)}
-                    <span className="text-[11px] font-semibold text-[#8c766d] ml-1">
-                      /un
-                    </span>
-                  </p>
-                  <p className="text-[11px] text-[#8c766d]">
-                    Água/Luz {formatUnitCost(livePricing.custoFixoUnidade)}
-                    {livePricing.custoGasUnidade > 0
-                      ? ` • Gás ${formatUnitCost(livePricing.custoGasUnidade)}`
-                      : ''}{' '}
-                    • M.O. {formatCurrency(livePricing.custoMaoObraUnidade)}
-                  </p>
-                </div>
+              <div className="p-3 rounded-xl bg-white border border-[#eae0d5]">
+                <p className="text-[10px] font-bold uppercase text-sky-700 flex items-center gap-1">
+                  <Droplets className="w-3.5 h-3.5" />
+                  Água/Luz + Gás
+                </p>
+                <p className="text-sm font-extrabold text-[#2b1b17] mt-1">
+                  {formatUnitCost(
+                    livePricing.custoFixoUnidade + livePricing.custoGasUnidade
+                  )}
+                </p>
+              </div>
 
-                {/* 3. Lucro Líquido */}
-                <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
-                      Lucro Líquido
-                    </span>
-                    <TrendingUp className="w-4 h-4 text-emerald-600" />
-                  </div>
-                  <p className="text-lg font-extrabold text-emerald-700">
-                    {formatCurrency(livePricing.lucroLiquidoUnidade)}
-                    <span className="text-[11px] font-semibold text-emerald-700/80 ml-1">
-                      /un
-                    </span>
-                  </p>
-                  <p className="text-[11px] text-emerald-800/80">
-                    Lote: {formatCurrency(livePricing.lucroLiquidoLote)}
-                  </p>
-                </div>
-
-                {/* 4. Porcentagem de Lucro Real */}
-                <div className="p-3.5 rounded-xl bg-brand-soft border border-brand-border space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-brand">
-                      Lucro Real (%)
-                    </span>
-                    <Percent className="w-4 h-4 text-brand" />
-                  </div>
-                  <p className="text-lg font-extrabold text-brand">
-                    {formatPercent(livePricing.porcentagemLucroReal)}
-                  </p>
-                  <p className="text-[11px] text-[#6e5a53]">
-                    Sobre o preço de venda
-                  </p>
-                </div>
+              <div className="p-3 rounded-xl bg-white border border-[#eae0d5]">
+                <p className="text-[10px] font-bold uppercase text-brand flex items-center gap-1">
+                  <Briefcase className="w-3.5 h-3.5" />
+                  Mão de Obra / un
+                </p>
+                <p className="text-sm font-extrabold text-[#2b1b17] mt-1">
+                  {formatCurrency(livePricing.custoMaoObraUnidade)}
+                </p>
               </div>
             </div>
           </div>

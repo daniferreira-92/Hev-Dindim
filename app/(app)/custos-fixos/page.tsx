@@ -10,6 +10,9 @@ import {
   ArrowUpRight,
   Wallet,
   CheckCircle2,
+  Flame,
+  ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type { CustoFixo } from '@/types/database';
@@ -23,13 +26,41 @@ import {
 
 const CATEGORIAS_CUSTO = [
   'Operacional',
+  'Água',
   'Energia Elétrica',
-  'Gás',
+  'Insumos de Apoio',
   'Aluguel',
   'Impostos / MEI',
   'Internet / Telefone',
   'Marketing',
   'Outros',
+];
+
+const PETROLINA_FIXED_BASE = [
+  {
+    nome: 'Água',
+    categoria: 'Água',
+    valor_mensal: 11.4,
+    dia_vencimento: 10,
+    ativo: true,
+    observacoes: 'Rateio de 10% sobre fatura de R$ 114,00 (Petrolina-PE)',
+  },
+  {
+    nome: 'Energia',
+    categoria: 'Energia Elétrica',
+    valor_mensal: 33.8,
+    dia_vencimento: 10,
+    ativo: true,
+    observacoes: 'Rateio do freezer (50%) e liquidificador (Petrolina-PE)',
+  },
+  {
+    nome: 'Insumos de Apoio',
+    categoria: 'Insumos de Apoio',
+    valor_mensal: 19.17,
+    dia_vencimento: 10,
+    ativo: true,
+    observacoes: 'Rateio mensal fixo de apoio operacional e higiene',
+  },
 ];
 
 interface CustoFormState {
@@ -58,6 +89,7 @@ export default function CustosFixosPage() {
   const [editing, setEditing] = useState<CustoFixo | null>(null);
   const [form, setForm] = useState<CustoFormState>(initialForm);
   const [saving, setSaving] = useState(false);
+  const [applyingBase, setApplyingBase] = useState(false);
   const [launchingId, setLaunchingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{
     type: 'error' | 'success';
@@ -257,6 +289,82 @@ export default function CustosFixosPage() {
     }
   }
 
+  async function handleApplyPetrolinaBase() {
+    const confirmed = window.confirm(
+      'Deseja aplicar os valores base técnicos de Petrolina-PE?\n\n• Água: R$ 11,40/mês\n• Energia: R$ 33,80/mês\n• Insumos de Apoio: R$ 19,17/mês\n\nContas antigas como Gás fixo serão pausadas (o gás variável de R$ 0,30/lote fica na tela de Receitas). Lotes históricos NÃO serão alterados.'
+    );
+    if (!confirmed) return;
+
+    setApplyingBase(true);
+    setFeedback(null);
+    try {
+      const supabase = createClient();
+
+      // Pausa itens antigos que não pertencem aos 3 itens base (preservando histórico!)
+      const baseNames = new Set(
+        PETROLINA_FIXED_BASE.map((b) => b.nome.toLowerCase())
+      );
+
+      for (const existing of custos) {
+        const lower = existing.nome.trim().toLowerCase();
+        const isBaseMatch =
+          baseNames.has(lower) ||
+          lower === 'luz' ||
+          lower.includes('insumos de apoio');
+        if (!isBaseMatch && existing.ativo) {
+          await supabase
+            .from('custos_fixos')
+            .update({ ativo: false })
+            .eq('id', existing.id);
+        }
+      }
+
+      // Atualiza ou insere os 3 itens técnicos base de Petrolina-PE
+      for (const baseItem of PETROLINA_FIXED_BASE) {
+        const match = custos.find((c) => {
+          const lower = c.nome.trim().toLowerCase();
+          if (baseItem.nome === 'Energia') {
+            return lower === 'energia' || lower === 'luz';
+          }
+          if (baseItem.nome === 'Insumos de Apoio') {
+            return lower.includes('insumos de apoio');
+          }
+          return lower === baseItem.nome.toLowerCase();
+        });
+
+        if (match) {
+          const { error } = await supabase
+            .from('custos_fixos')
+            .update(baseItem)
+            .eq('id', match.id);
+          if (error) throw error;
+        } else {
+          const { error } = await supabase
+            .from('custos_fixos')
+            .insert(baseItem);
+          if (error) throw error;
+        }
+      }
+
+      setFeedback({
+        type: 'success',
+        message:
+          'Base Petrolina-PE aplicada com sucesso (Água R$ 11,40 + Energia R$ 33,80 + Insumos de Apoio R$ 19,17 = R$ 64,37/mês)! Lotes já salvos permaneceram intactos.',
+      });
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Erro ao aplicar base Petrolina-PE.',
+      });
+    } finally {
+      setApplyingBase(false);
+    }
+  }
+
   async function handleDelete(item: CustoFixo) {
     const confirmed = window.confirm(
       `Deseja realmente excluir o custo fixo "${item.nome}"?`
@@ -297,14 +405,57 @@ export default function CustosFixosPage() {
             precisa faturar todos os meses.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openNewModal}
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-bold shadow-md transition-all cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Novo Custo Fixo</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleApplyPetrolinaBase}
+            disabled={applyingBase}
+            className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-white hover:bg-[#f5eee6] text-[#2b1b17] border border-[#e5d9cc] text-xs font-bold transition-all cursor-pointer disabled:opacity-60"
+          >
+            <Sparkles className="w-4 h-4 text-brand" />
+            <span>
+              {applyingBase
+                ? 'Aplicando...'
+                : 'Aplicar Base Petrolina-PE (R$ 64,37)'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={openNewModal}
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-bold shadow-md transition-all cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Novo Custo Fixo</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Avisos de Regras Técnicas (Gás Variável + Imutabilidade Histórica) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="p-4 rounded-2xl bg-orange-50/70 border border-orange-200 flex items-start gap-3 text-xs text-orange-950">
+          <Flame className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-extrabold">Gás de cozinha é custo variável por lote</p>
+            <p className="text-orange-900/80 mt-0.5">
+              O gás (<strong>R$ 0,30 por lote cozido</strong>) entra somente nas
+              receitas com <strong>Vai ao Fogo</strong> ativo. Aqui ficam apenas
+              os rateios fixos mensais (Água R$ 11,40 • Energia R$ 33,80 •
+              Insumos de Apoio R$ 19,17).
+            </p>
+          </div>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 flex items-start gap-3 text-xs text-emerald-950">
+          <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-extrabold">Imutabilidade Histórica garantida</p>
+            <p className="text-emerald-900/80 mt-0.5">
+              Alterar os custos fixos mensais nunca modifica lotes já lançados
+              no passado — cada lote salva seu próprio snapshot de custo na data
+              da produção.
+            </p>
+          </div>
+        </div>
       </div>
 
       {feedback && (
