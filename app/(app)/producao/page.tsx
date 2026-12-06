@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   Factory,
@@ -16,7 +16,6 @@ import {
   Box,
   Sparkles,
   Sliders,
-  RotateCcw,
   Save,
   ShieldCheck,
   AlertTriangle,
@@ -25,6 +24,10 @@ import {
   PackageMinus,
   Plus,
   Recycle,
+  Calendar,
+  FilterX,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type {
@@ -50,6 +53,7 @@ import {
   isPackagingInsumo,
   type GlobalCostInputs,
 } from '@/utils/pricing';
+import { Modal } from '@/components/Modal';
 import {
   EmptyState,
   FeedbackBanner,
@@ -83,6 +87,19 @@ interface BatchCartRow {
   excluded_insumo_ids: string[];
 }
 
+interface GroupedBatch {
+  groupKey: string;
+  lote: string;
+  data_producao: string;
+  items: Producao[];
+  totalUnidades: number;
+  custoTotal: number;
+  faturamentoTotal: number;
+  lucroTotal: number;
+  economiaSobrasTotal: number;
+  hasSobras: boolean;
+}
+
 function parseNum(value: string): number {
   const parsed = parseFloat(String(value).replace(',', '.'));
   return Number.isFinite(parsed) ? parsed : 0;
@@ -98,6 +115,26 @@ function buildDailyBatchCode(dateISO: string, existingLotes: Producao[]): string
   );
   const seq = String(usedSameDay.size + 1).padStart(2, '0');
   return `${prefix}${seq}`;
+}
+
+function getMonthDateRange(monthValue: string): {
+  firstDay: string;
+  lastDay: string;
+} | null {
+  const parts = monthValue.split('-');
+  if (parts.length !== 2) return null;
+  const year = parseInt(parts[0], 10);
+  const month = parseInt(parts[1], 10);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) {
+    return null;
+  }
+  const lastDayNum = new Date(year, month, 0).getDate();
+  const mm = String(month).padStart(2, '0');
+  const dd = String(lastDayNum).padStart(2, '0');
+  return {
+    firstDay: `${year}-${mm}-01`,
+    lastDay: `${year}-${mm}-${dd}`,
+  };
 }
 
 export default function ProducaoPage() {
@@ -116,20 +153,28 @@ export default function ProducaoPage() {
 
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [search, setSearch] = useState('');
-  const [formInitialized, setFormInitialized] = useState(false);
 
-  // Cabeçalho do Lote Diário
+  // ETAPA 1 & 3: Filtros de Relatório (aplicados direto no Supabase)
+  const [search, setSearch] = useState('');
+  const [exactDate, setExactDate] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [monthFilter, setMonthFilter] = useState('');
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
+    {}
+  );
+
+  // ETAPA 2: Modal do Carrinho de Produção do Dia (oculto por padrão)
+  const [batchModalOpen, setBatchModalOpen] = useState(false);
   const [editing, setEditing] = useState<Producao | null>(null);
   const [dataProducao, setDataProducao] = useState<string>('');
   const [loteCode, setLoteCode] = useState<string>('');
   const [observacoes, setObservacoes] = useState<string>('');
   const [darBaixaEstoque, setDarBaixaEstoque] = useState<boolean>(true);
   const [lancarFinanceiro, setLancarFinanceiro] = useState<boolean>(false);
-
-  // Carrinho de sabores do dia (FASE 3)
   const [rows, setRows] = useState<BatchCartRow[]>([]);
   const [saving, setSaving] = useState(false);
+
   const [feedback, setFeedback] = useState<{
     type: 'error' | 'success';
     message: string;
@@ -141,15 +186,39 @@ export default function ProducaoPage() {
     async function fetchData() {
       try {
         const supabase = createClient();
+
+        // ETAPA 3: Consulta de lotes com filtros de data aplicados no Supabase
+        let lotesQuery = supabase
+          .from('producao')
+          .select(
+            '*, receitas(id, nome, unidade_rendimento, requer_fogo, tempo_preparo_horas)'
+          );
+
+        if (exactDate) {
+          lotesQuery = lotesQuery.eq('data_producao', exactDate);
+        } else if (monthFilter) {
+          const range = getMonthDateRange(monthFilter);
+          if (range) {
+            lotesQuery = lotesQuery
+              .gte('data_producao', range.firstDay)
+              .lte('data_producao', range.lastDay);
+          }
+        } else {
+          if (startDate) {
+            lotesQuery = lotesQuery.gte('data_producao', startDate);
+          }
+          if (endDate) {
+            lotesQuery = lotesQuery.lte('data_producao', endDate);
+          }
+        }
+
+        lotesQuery = lotesQuery
+          .order('data_producao', { ascending: false })
+          .order('created_at', { ascending: false });
+
         const [lotesRes, receitasRes, ingRes, globalRes, insRes] =
           await Promise.all([
-            supabase
-              .from('producao')
-              .select(
-                '*, receitas(id, nome, unidade_rendimento, requer_fogo, tempo_preparo_horas)'
-              )
-              .order('data_producao', { ascending: false })
-              .order('created_at', { ascending: false }),
+            lotesQuery,
             supabase
               .from('vw_receitas_custos')
               .select('*')
@@ -271,42 +340,6 @@ export default function ProducaoPage() {
           }
           setRecipeCostsMap(breakdownMap);
           setRecipeIngredientsMap(ingStockMap);
-
-          if (!formInitialized) {
-            const today = getTodayISO();
-            setDataProducao(today);
-            setLoteCode(buildDailyBatchCode(today, loadedLotes));
-
-            const first = loadedReceitas[0];
-            if (first) {
-              const bd = breakdownMap[first.id];
-              const insLote = bd
-                ? bd.custoInsumosLote
-                : Number(first.custo_insumos_total ?? 0);
-              const preco =
-                first.preco_venda_real !== null &&
-                Number(first.preco_venda_real) > 0
-                  ? Number(first.preco_venda_real)
-                  : Number(first.preco_sugerido_venda ?? 0);
-              const rend = Number(
-                first.rendimento_esperado || first.rendimento || 12
-              );
-
-              setRows([
-                {
-                  rowKey: 'row-1',
-                  receita_id: first.id,
-                  quantidade_real: String(rend),
-                  custo_insumos: insLote.toFixed(2),
-                  preco_venda: preco.toFixed(2),
-                  usou_estoque_previo: false,
-                  custo_parcial_insumos: insLote.toFixed(2),
-                  excluded_insumo_ids: [],
-                },
-              ]);
-            }
-            setFormInitialized(true);
-          }
         }
       } catch (err) {
         if (!cancelled) {
@@ -329,7 +362,7 @@ export default function ProducaoPage() {
     return () => {
       cancelled = true;
     };
-  }, [refreshKey, formInitialized]);
+  }, [refreshKey, exactDate, startDate, endDate, monthFilter]);
 
   const receitasMap = useMemo(() => {
     const map = new Map<string, ReceitaComCusto>();
@@ -380,6 +413,44 @@ export default function ProducaoPage() {
     };
   }
 
+  function openNewBatchModal() {
+    setEditing(null);
+    const today = getTodayISO();
+    setDataProducao(today);
+    setLoteCode(buildDailyBatchCode(today, lotes));
+    setObservacoes('');
+    setDarBaixaEstoque(true);
+    setLancarFinanceiro(false);
+    setRows(receitas[0] ? [buildRowForRecipe(receitas[0], 'row-1')] : []);
+    setBatchModalOpen(true);
+  }
+
+  function handleEditBatch(item: Producao) {
+    setEditing(item);
+    setDataProducao(item.data_producao);
+    setLoteCode(item.lote);
+    setObservacoes(item.observacoes ?? '');
+    setDarBaixaEstoque(false);
+    setLancarFinanceiro(false);
+    setRows([
+      {
+        rowKey: `edit-${item.id}`,
+        receita_id: item.receita_id,
+        quantidade_real: String(item.quantidade_real),
+        custo_insumos: Number(item.custo_total_insumos_lote || 0).toFixed(2),
+        preco_venda: Number(
+          item.preco_venda_definido || item.valor_unitario_venda
+        ).toFixed(2),
+        usou_estoque_previo: Boolean(item.usou_estoque_previo),
+        custo_parcial_insumos: Number(
+          item.custo_total_insumos_lote || 0
+        ).toFixed(2),
+        excluded_insumo_ids: [],
+      },
+    ]);
+    setBatchModalOpen(true);
+  }
+
   function handleAddFlavorRow() {
     const usedIds = new Set(rows.map((r) => r.receita_id));
     const nextRecipe =
@@ -428,7 +499,7 @@ export default function ProducaoPage() {
         return {
           ...row,
           usou_estoque_previo: checked,
-          custo_parcial_insumos: checked ? row.custo_insumos : row.custo_insumos,
+          custo_parcial_insumos: row.custo_insumos,
           excluded_insumo_ids: checked ? row.excluded_insumo_ids : [],
         };
       })
@@ -444,10 +515,11 @@ export default function ProducaoPage() {
           ? row.excluded_insumo_ids.filter((id) => id !== insumoId)
           : [...row.excluded_insumo_ids, insumoId];
 
-        // Recalcula automaticamente o custo parcial somando apenas os ingredientes marcados para baixa
         const recipeIngs = recipeIngredientsMap[row.receita_id] ?? [];
         const partialSum = recipeIngs
-          .filter((ing) => !ing.isPackaging && !nextExcluded.includes(ing.insumo_id))
+          .filter(
+            (ing) => !ing.isPackaging && !nextExcluded.includes(ing.insumo_id)
+          )
           .reduce(
             (sum, ing) => sum + ing.quantidade_usada * ing.custo_unitario,
             0
@@ -544,7 +616,7 @@ export default function ProducaoPage() {
     globalSummary.custoGasPorLote,
   ]);
 
-  // Resumo Consolidado do Lote do Dia (FASE 3)
+  // Resumo Consolidado do Lote do Dia (no modal)
   const daySummary = useMemo(() => {
     const totals = computedRows.reduce(
       (acc, item) => ({
@@ -607,7 +679,6 @@ export default function ProducaoPage() {
       if (!item.row.receita_id || item.qtdReal <= 0) continue;
       const recipeIngs = recipeIngredientsMap[item.row.receita_id] ?? [];
       for (const ing of recipeIngs) {
-        // FASE 3: Se marcou Aproveitamento de Sobra e desmarcou este ingrediente, não dá baixa dupla
         if (
           item.row.usou_estoque_previo &&
           !ing.isPackaging &&
@@ -659,43 +730,6 @@ export default function ProducaoPage() {
       ).length,
     [consolidatedStockDeduction]
   );
-
-  function resetToNewBatch() {
-    setEditing(null);
-    const today = getTodayISO();
-    setDataProducao(today);
-    setLoteCode(buildDailyBatchCode(today, lotes));
-    setObservacoes('');
-    setDarBaixaEstoque(true);
-    setLancarFinanceiro(false);
-    setRows(receitas[0] ? [buildRowForRecipe(receitas[0], 'row-1')] : []);
-  }
-
-  function handleEditBatch(item: Producao) {
-    setEditing(item);
-    setDataProducao(item.data_producao);
-    setLoteCode(item.lote);
-    setObservacoes(item.observacoes ?? '');
-    setDarBaixaEstoque(false);
-    setLancarFinanceiro(false);
-    setRows([
-      {
-        rowKey: `edit-${item.id}`,
-        receita_id: item.receita_id,
-        quantidade_real: String(item.quantidade_real),
-        custo_insumos: Number(item.custo_total_insumos_lote || 0).toFixed(2),
-        preco_venda: Number(
-          item.preco_venda_definido || item.valor_unitario_venda
-        ).toFixed(2),
-        usou_estoque_previo: Boolean(item.usou_estoque_previo),
-        custo_parcial_insumos: Number(item.custo_total_insumos_lote || 0).toFixed(
-          2
-        ),
-        excluded_insumo_ids: [],
-      },
-    ]);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
 
   async function handleSave(event: React.FormEvent) {
     event.preventDefault();
@@ -776,7 +810,6 @@ export default function ProducaoPage() {
           .select('id, faturamento');
         if (error) throw error;
 
-        // Baixa automática consolidada de estoque de insumos
         let baixadosCount = 0;
         let alertasPosBaixa = 0;
         if (darBaixaEstoque && consolidatedStockDeduction.length > 0) {
@@ -816,7 +849,6 @@ export default function ProducaoPage() {
           baixadosCount = updates.length;
         }
 
-        // Lançamento consolidado opcional no Financeiro
         if (
           lancarFinanceiro &&
           daySummary.faturamentoTotalDia > 0 &&
@@ -850,21 +882,14 @@ export default function ProducaoPage() {
           type: 'success',
           message: `${loteCode.trim()} salvo com ${validItems.length} sabor(es) (${formatNumber(
             daySummary.totalUnidades
-          )} un)! Lucro real total do dia: ${formatCurrency(
+          )} un)! Lucro real total: ${formatCurrency(
             daySummary.lucroRealTotalDia
           )} (${formatPercent(daySummary.margemMediaDiaPct)}).${stockMsg}`,
         });
-
-        // Prepara próximo código de lote diário
-        const nextSimulated = [
-          ...lotes,
-          { lote: loteCode.trim() } as Producao,
-        ];
-        setLoteCode(buildDailyBatchCode(prodDate, nextSimulated));
-        setObservacoes('');
-        setRows(receitas[0] ? [buildRowForRecipe(receitas[0], 'row-1')] : []);
       }
 
+      // ETAPA 2: Fecha o modal e recarrega o histórico no topo
+      setBatchModalOpen(false);
       setRefreshKey((k) => k + 1);
     } catch (err) {
       setFeedback({
@@ -877,7 +902,7 @@ export default function ProducaoPage() {
     }
   }
 
-  async function handleDelete(item: Producao) {
+  async function handleDeleteItem(item: Producao) {
     const confirmed = window.confirm(
       `Deseja realmente excluir "${item.receitas?.nome ?? 'sabor'}" do lote "${item.lote}"?`
     );
@@ -892,9 +917,6 @@ export default function ProducaoPage() {
         .eq('id', item.id);
       if (error) throw error;
 
-      if (editing?.id === item.id) {
-        resetToNewBatch();
-      }
       setFeedback({
         type: 'success',
         message: `Registro do lote "${item.lote}" excluído.`,
@@ -904,11 +926,54 @@ export default function ProducaoPage() {
       setFeedback({
         type: 'error',
         message:
-          err instanceof Error ? err.message : 'Erro ao excluir lote.',
+          err instanceof Error ? err.message : 'Erro ao excluir registro.',
       });
     }
   }
 
+  async function handleDeleteGroup(group: GroupedBatch) {
+    const confirmed = window.confirm(
+      group.items.length > 1
+        ? `Deseja excluir o lote inteiro "${group.lote}" com todos os ${group.items.length} sabores (${formatNumber(
+            group.totalUnidades
+          )} un)?`
+        : `Deseja excluir o lote "${group.lote}" (${group.items[0]?.receitas?.nome ?? 'sabor'})?`
+    );
+    if (!confirmed) return;
+
+    setFeedback(null);
+    try {
+      const supabase = createClient();
+      const ids = group.items.map((i) => i.id);
+      const { error } = await supabase.from('producao').delete().in('id', ids);
+      if (error) throw error;
+
+      setFeedback({
+        type: 'success',
+        message: `Lote "${group.lote}" excluído.`,
+      });
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Erro ao excluir lote.',
+      });
+    }
+  }
+
+  function handleClearFilters() {
+    setSearch('');
+    setExactDate('');
+    setStartDate('');
+    setEndDate('');
+    setMonthFilter('');
+  }
+
+  const hasActiveFilters = Boolean(
+    search.trim() || exactDate || startDate || endDate || monthFilter
+  );
+
+  // Busca textual client-side sobre os lotes já filtrados por data no Supabase
   const filteredLotes = useMemo(() => {
     const q = search.trim().toLowerCase();
     return lotes.filter((item) => {
@@ -921,9 +986,41 @@ export default function ProducaoPage() {
     });
   }, [lotes, search]);
 
+  // Agrupamento dos registros por Lote Diário (lote + data_producao)
+  const groupedBatches = useMemo<GroupedBatch[]>(() => {
+    const map = new Map<string, GroupedBatch>();
+    for (const item of filteredLotes) {
+      const key = `${item.data_producao}__${item.lote}`;
+      const existing = map.get(key);
+      if (existing) {
+        existing.items.push(item);
+        existing.totalUnidades += Number(item.quantidade_real);
+        existing.custoTotal += Number(item.custo_total_producao);
+        existing.faturamentoTotal += Number(item.faturamento);
+        existing.lucroTotal += Number(item.lucro);
+        existing.economiaSobrasTotal += Number(item.economia_sobras ?? 0);
+        if (item.usou_estoque_previo) existing.hasSobras = true;
+      } else {
+        map.set(key, {
+          groupKey: key,
+          lote: item.lote,
+          data_producao: item.data_producao,
+          items: [item],
+          totalUnidades: Number(item.quantidade_real),
+          custoTotal: Number(item.custo_total_producao),
+          faturamentoTotal: Number(item.faturamento),
+          lucroTotal: Number(item.lucro),
+          economiaSobrasTotal: Number(item.economia_sobras ?? 0),
+          hasSobras: Boolean(item.usou_estoque_previo),
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [filteredLotes]);
+
   const historyTotals = useMemo(() => {
     const valid = filteredLotes.filter((l) => l.status !== 'cancelado');
-    return valid.reduce(
+    const totals = valid.reduce(
       (acc, l) => ({
         unidades: acc.unidades + Number(l.quantidade_real),
         faturamento: acc.faturamento + Number(l.faturamento),
@@ -932,33 +1029,48 @@ export default function ProducaoPage() {
       }),
       { unidades: 0, faturamento: 0, custo: 0, lucro: 0 }
     );
+    const margemMedia =
+      totals.faturamento > 0 ? (totals.lucro / totals.faturamento) * 100 : 0;
+    return { ...totals, margemMedia };
   }, [filteredLotes]);
 
   const lucroDiaPositivo = daySummary.lucroRealTotalDia >= 0;
 
   return (
     <div className="space-y-6">
-      {/* Cabeçalho */}
+      {/* Cabeçalho Principal + Botão Verde "+ Novo Lote de Produção" */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#2b1b17]">
-            Lançar Lote de Produção (Produção do Dia)
+            Produção &amp; Histórico de Lotes
           </h1>
           <p className="text-sm text-[#6e5a53] mt-1">
-            Adicione vários sabores no mesmo Lote Diário, ajuste a quantidade
-            real produzida e veja o lucro total do dia antes de salvar.
+            Acompanhe todos os lotes produzidos por data, filtre por período ou
+            mês e lance novos lotes do dia.
           </p>
         </div>
 
-        <Link
-          href="/custos-fixos"
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-[#f5eee6] text-[#2b1b17] border border-[#e5d9cc] text-xs font-bold transition-colors self-start sm:self-auto"
-        >
-          <Sliders className="w-4 h-4 text-brand" />
-          <span>
-            Rateio Fixo ({formatUnitCost(globalSummary.custoFixoUnitario)}/un)
-          </span>
-        </Link>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Link
+            href="/custos-fixos"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-[#f5eee6] text-[#2b1b17] border border-[#e5d9cc] text-xs font-bold transition-colors"
+          >
+            <Sliders className="w-4 h-4 text-brand" />
+            <span>
+              Rateio Fixo ({formatUnitCost(globalSummary.custoFixoUnitario)}/un)
+            </span>
+          </Link>
+
+          <button
+            type="button"
+            disabled={receitas.length === 0}
+            onClick={openNewBatchModal}
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-md transition-all cursor-pointer disabled:opacity-50"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Novo Lote de Produção</span>
+          </button>
+        </div>
       </div>
 
       {feedback && (
@@ -969,544 +1081,941 @@ export default function ProducaoPage() {
         />
       )}
 
-      {loading ? (
-        <LoadingState message="Carregando receitas e custos globais..." />
-      ) : receitas.length === 0 ? (
-        <EmptyState
-          icon={Factory}
-          title="Cadastre suas receitas primeiro"
-          description="Antes de lançar um lote de produção do dia, cadastre pelo menos um sabor na aba Receitas."
-        />
-      ) : (
-        <form onSubmit={handleSave} className="space-y-6">
-          {/* =============================================================== */}
-          {/* CARRINHO DE PRODUÇÃO DO DIA                                     */}
-          {/* =============================================================== */}
-          <div className="bg-white rounded-2xl border border-[#eae0d5] p-6 shadow-xs space-y-5">
-            {/* Barra superior: Data, Código do Lote Diário e Botão + Adicionar */}
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-[#f3ebe2]">
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 rounded-xl bg-brand-soft text-brand shrink-0">
-                  <Factory className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="text-base font-extrabold text-[#2b1b17]">
-                    {editing
-                      ? `Editando Sabor do Lote ${editing.lote}`
-                      : 'Carrinho de Produção do Dia'}
-                  </h2>
-                  <p className="text-xs text-[#8c766d]">
-                    Todos os sabores abaixo serão salvos sob o mesmo código de
-                    Lote Diário.
-                  </p>
-                </div>
-              </div>
+      {receitas.length === 0 && !loading && (
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-amber-900">
+          <p>
+            <strong>Antes de lançar um lote:</strong> cadastre pelo menos uma
+            receita na aba Receitas.
+          </p>
+          <Link
+            href="/receitas"
+            className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0"
+          >
+            Ir para Receitas
+          </Link>
+        </div>
+      )}
 
-              <div className="flex flex-wrap items-end gap-3">
-                <div>
-                  <label className="block text-[11px] font-bold uppercase text-[#8c766d] mb-1">
-                    Data da Produção
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={dataProducao}
-                    onChange={(e) => {
-                      const nextDate = e.target.value;
-                      setDataProducao(nextDate);
-                      if (!editing && nextDate) {
-                        setLoteCode(buildDailyBatchCode(nextDate, lotes));
-                      }
-                    }}
-                    className="px-3 py-2 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-xs font-bold"
-                  />
-                </div>
+      {/* KPIs do Relatório Filtrado */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wider text-[#8c766d]">
+              Total Produzido
+            </span>
+            <PackageCheck className="w-5 h-5 text-brand" />
+          </div>
+          <p className="text-2xl font-extrabold text-[#2b1b17] mt-2">
+            {formatNumber(historyTotals.unidades)} un
+          </p>
+          <p className="text-xs text-[#8c766d] mt-1">
+            {groupedBatches.length} lote(s) no filtro
+          </p>
+        </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold uppercase text-[#8c766d] mb-1">
-                    Código Lote Diário
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={loteCode}
-                    onChange={(e) => setLoteCode(e.target.value)}
-                    className="px-3 py-2 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-xs font-mono font-bold w-44"
-                  />
-                </div>
+        <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wider text-[#8c766d]">
+              Custo Total (Snapshot)
+            </span>
+            <Calculator className="w-5 h-5 text-amber-600" />
+          </div>
+          <p className="text-2xl font-extrabold text-[#2b1b17] mt-2">
+            {formatCurrency(historyTotals.custo)}
+          </p>
+          <p className="text-xs text-[#8c766d] mt-1">
+            Média:{' '}
+            {formatCurrency(
+              historyTotals.unidades > 0
+                ? historyTotals.custo / historyTotals.unidades
+                : 0
+            )}
+            /un
+          </p>
+        </div>
 
-                {editing ? (
-                  <button
-                    type="button"
-                    onClick={resetToNewBatch}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#f5efe8] hover:bg-[#ebe1d5] text-xs font-bold text-[#54413b] cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Cancelar Edição</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleAddFlavorRow}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Adicionar Sabor ao Lote</span>
-                  </button>
-                )}
-              </div>
-            </div>
+        <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wider text-[#8c766d]">
+              Faturamento Previsto
+            </span>
+            <CircleDollarSign className="w-5 h-5 text-blue-600" />
+          </div>
+          <p className="text-2xl font-extrabold text-[#2b1b17] mt-2">
+            {formatCurrency(historyTotals.faturamento)}
+          </p>
+          <p className="text-xs text-[#8c766d] mt-1">
+            Baseado no preço congelado do lote
+          </p>
+        </div>
 
-            {/* Linhas de Sabores do Carrinho */}
-            <div className="space-y-4">
-              {computedRows.map((item, index) => {
-                const variacao =
-                  item.rendimentoEsperado > 0 && item.qtdReal > 0
-                    ? item.qtdReal - item.rendimentoEsperado
-                    : 0;
-                const rowLucroPositivo = item.calc.lucroRealLote >= 0;
+        <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wider text-[#8c766d]">
+              Lucro Acumulado
+            </span>
+            <TrendingUp className="w-5 h-5 text-emerald-600" />
+          </div>
+          <p
+            className={`text-2xl font-extrabold mt-2 ${
+              historyTotals.lucro >= 0 ? 'text-emerald-600' : 'text-red-600'
+            }`}
+          >
+            {formatCurrency(historyTotals.lucro)}
+          </p>
+          <p className="text-xs text-[#8c766d] mt-1">
+            Margem média: {formatPercent(historyTotals.margemMedia)}
+          </p>
+        </div>
+      </div>
 
-                return (
-                  <div
-                    key={item.row.rowKey}
-                    className="rounded-2xl border border-[#e8dfd4] bg-[#fcfaf7] p-4 space-y-3"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-brand">
-                        Sabor #{index + 1}
-                        {item.recipe?.requer_fogo ? ' • 🔥 Vai ao fogo' : ''}
-                      </span>
+      {/* ETAPA 1 & 3: Barra de Filtros Avançados */}
+      <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#8c766d]">
+            <Calendar className="w-4 h-4 text-brand" />
+            <span>Filtros do Relatório de Lotes</span>
+          </div>
 
-                      {!editing && rows.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveRow(item.row.rowKey)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Remover</span>
-                        </button>
-                      )}
-                    </div>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#f5efe8] hover:bg-[#ebe1d5] text-xs font-bold text-[#54413b] transition-colors cursor-pointer"
+            >
+              <FilterX className="w-3.5 h-3.5" />
+              <span>Limpar Filtros</span>
+            </button>
+          )}
+        </div>
 
-                    {/* Grid de Inputs da Linha (sem input manual de embalagem) */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-                      {/* Sabor */}
-                      <div className="lg:col-span-4">
-                        <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
-                          Sabor *
-                        </label>
-                        <select
-                          required
-                          value={item.row.receita_id}
-                          onChange={(e) =>
-                            handleChangeRowRecipe(
-                              item.row.rowKey,
-                              e.target.value
-                            )
-                          }
-                          className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-white focus:outline-none focus:border-brand text-sm font-bold text-[#2b1b17]"
-                        >
-                          <option value="">Selecione...</option>
-                          {receitas.map((r) => (
-                            <option key={r.id} value={r.id}>
-                              {r.nome}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      {/* Qtd Esperada (Readonly) */}
-                      <div className="lg:col-span-2">
-                        <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
-                          Qtd Esperada
-                        </label>
-                        <input
-                          type="text"
-                          readOnly
-                          tabIndex={-1}
-                          value={
-                            item.rendimentoEsperado > 0
-                              ? `${formatNumber(item.rendimentoEsperado)} un`
-                              : '-'
-                          }
-                          className="w-full px-2.5 py-2.5 rounded-xl border border-[#ece3d9] bg-[#f3ede5] text-xs font-bold text-[#6e5a53] text-center cursor-default"
-                        />
-                      </div>
-
-                      {/* Qtd Real Produzida (Input Destaque) */}
-                      <div className="lg:col-span-2">
-                        <label className="block text-[11px] font-extrabold text-brand mb-1">
-                          Qtd Real Produzida *
-                        </label>
-                        <input
-                          type="number"
-                          step="any"
-                          min="0.01"
-                          required
-                          value={item.row.quantidade_real}
-                          onChange={(e) =>
-                            handleChangeRowField(
-                              item.row.rowKey,
-                              'quantidade_real',
-                              e.target.value
-                            )
-                          }
-                          className="w-full px-3 py-2.5 rounded-xl border-2 border-brand/45 bg-white focus:outline-none focus:border-brand text-sm font-extrabold text-[#2b1b17]"
-                        />
-                      </div>
-
-                      {/* Custo Insumos Lote */}
-                      <div className="lg:col-span-2">
-                        <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
-                          {item.row.usou_estoque_previo
-                            ? 'Custo Padrão (R$)'
-                            : 'Custo Insumos (R$)'}
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          required
-                          disabled={item.row.usou_estoque_previo}
-                          value={item.row.custo_insumos}
-                          onChange={(e) =>
-                            handleChangeRowField(
-                              item.row.rowKey,
-                              'custo_insumos',
-                              e.target.value
-                            )
-                          }
-                          className={`w-full px-3 py-2.5 rounded-xl border text-sm font-semibold ${
-                            item.row.usou_estoque_previo
-                              ? 'border-[#ece3d9] bg-[#f3ede5] text-[#9c867c] line-through cursor-not-allowed'
-                              : 'border-[#e2d6c8] bg-white focus:outline-none focus:border-brand text-[#2b1b17]'
-                          }`}
-                        />
-                      </div>
-
-                      {/* Preço Venda / un */}
-                      <div className="lg:col-span-2">
-                        <label className="block text-[11px] font-bold text-emerald-700 mb-1">
-                          Preço Venda / un (R$)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          required
-                          value={item.row.preco_venda}
-                          onChange={(e) =>
-                            handleChangeRowField(
-                              item.row.rowKey,
-                              'preco_venda',
-                              e.target.value
-                            )
-                          }
-                          className="w-full px-3 py-2.5 rounded-xl border border-emerald-300 bg-white focus:outline-none focus:border-emerald-600 text-sm font-extrabold text-emerald-800"
-                        />
-                      </div>
-                    </div>
-
-                    {/* FASE 2 & 3: Switch Aproveitamento de Sobra / Custo Parcial + Baixa Seletiva */}
-                    <div
-                      className={`rounded-xl border p-3.5 space-y-3 transition-colors ${
-                        item.row.usou_estoque_previo
-                          ? 'bg-emerald-50/75 border-emerald-200'
-                          : 'bg-white border-[#ece3d9]'
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label className="inline-flex items-center gap-2 text-xs font-extrabold text-[#2b1b17] cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={item.row.usou_estoque_previo}
-                            onChange={(e) =>
-                              handleToggleReuse(
-                                item.row.rowKey,
-                                e.target.checked
-                              )
-                            }
-                            className="w-4 h-4 accent-emerald-600 rounded"
-                          />
-                          <Recycle
-                            className={`w-4 h-4 ${
-                              item.row.usou_estoque_previo
-                                ? 'text-emerald-600'
-                                : 'text-[#8c766d]'
-                            }`}
-                          />
-                          <span>
-                            Aproveitamento de Sobra (Não cobrar insumos base)
-                          </span>
-                        </label>
-
-                        {item.row.usou_estoque_previo &&
-                          item.economiaSobras > 0 && (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[11px] font-extrabold">
-                              Economia com sobras:{' '}
-                              {formatCurrency(item.economiaSobras)}
-                            </span>
-                          )}
-                      </div>
-
-                      {item.row.usou_estoque_previo && (
-                        <div className="space-y-3 pt-2 border-t border-emerald-200/80">
-                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
-                            <div className="sm:col-span-5">
-                              <label className="block text-[11px] font-extrabold text-emerald-900 mb-1">
-                                Custo Parcial dos Insumos (R$) *
-                              </label>
-                              <input
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                required
-                                value={item.row.custo_parcial_insumos}
-                                onChange={(e) =>
-                                  handleChangeRowField(
-                                    item.row.rowKey,
-                                    'custo_parcial_insumos',
-                                    e.target.value
-                                  )
-                                }
-                                placeholder="Ex: 6.50"
-                                className="w-full px-3.5 py-2.5 rounded-xl border-2 border-emerald-500 bg-white focus:outline-none focus:border-emerald-700 text-sm font-extrabold text-emerald-900"
-                              />
-                            </div>
-                            <div className="sm:col-span-7 text-xs text-emerald-900/85">
-                              Digite apenas o custo dos ingredientes{' '}
-                              <strong>novos</strong> usados nesta receita (ou
-                              desmarque abaixo os insumos que já estavam prontos
-                              para recalcular automaticamente).
-                            </div>
-                          </div>
-
-                          {/* Checklist seletiva de baixa de estoque (FASE 3) */}
-                          {(recipeIngredientsMap[item.row.receita_id] ?? [])
-                            .filter((ing) => !ing.isPackaging).length > 0 && (
-                            <div className="space-y-1.5">
-                              <p className="text-[11px] font-bold text-emerald-900">
-                                Quais insumos você já tinha prontos e NÃO
-                                precisa dar baixa? (Desmarque o que já estava
-                                pronto):
-                              </p>
-                              <div className="flex flex-wrap gap-2">
-                                {(
-                                  recipeIngredientsMap[item.row.receita_id] ??
-                                  []
-                                )
-                                  .filter((ing) => !ing.isPackaging)
-                                  .map((ing) => {
-                                    const isExcluded =
-                                      item.row.excluded_insumo_ids.includes(
-                                        ing.insumo_id
-                                      );
-                                    const custoItem =
-                                      ing.quantidade_usada * ing.custo_unitario;
-                                    return (
-                                      <button
-                                        key={ing.insumo_id}
-                                        type="button"
-                                        onClick={() =>
-                                          handleToggleExcludeInsumo(
-                                            item.row.rowKey,
-                                            ing.insumo_id
-                                          )
-                                        }
-                                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-all cursor-pointer ${
-                                          isExcluded
-                                            ? 'bg-amber-50 border-amber-300 text-amber-900 line-through opacity-85'
-                                            : 'bg-white border-emerald-300 text-emerald-900 hover:bg-emerald-50'
-                                        }`}
-                                      >
-                                        <span>{isExcluded ? '✕' : '✓'}</span>
-                                        <span>{ing.nome}</span>
-                                        <span className="text-[10px] opacity-75">
-                                          ({formatCurrency(custoItem)})
-                                        </span>
-                                      </button>
-                                    );
-                                  })}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Mini Rodapé Calculado da Linha */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#efe6dc] text-xs">
-                      <div className="flex flex-wrap items-center gap-3 text-[#6e5a53]">
-                        <span>
-                          Custo Unit. Real:{' '}
-                          <strong className="text-brand text-sm">
-                            {formatCurrency(item.calc.custoUnitarioReal)}/un
-                          </strong>
-                        </span>
-                        <span className="text-[11px] text-[#8c766d]">
-                          Embalagem (calculada na receita):{' '}
-                          <strong className="text-[#54413b]">
-                            {formatCurrency(item.custoEmbalagemUnidade)}/un
-                          </strong>
-                        </span>
-                        <span>
-                          Faturamento:{' '}
-                          <strong className="text-[#2b1b17]">
-                            {formatCurrency(item.calc.faturamentoPrevistoLote)}
-                          </strong>
-                        </span>
-                        {variacao !== 0 && (
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                              variacao > 0
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                : 'bg-amber-50 text-amber-800 border border-amber-200'
-                            }`}
-                          >
-                            {variacao > 0 ? (
-                              <CheckCircle2 className="w-3 h-3" />
-                            ) : (
-                              <AlertTriangle className="w-3 h-3" />
-                            )}
-                            {variacao > 0
-                              ? `+${formatNumber(variacao)} un (−${formatCurrency(
-                                  Math.abs(item.custoUnitarioDiff)
-                                )}/un)`
-                              : `${formatNumber(variacao)} un (+${formatCurrency(
-                                  Math.abs(item.custoUnitarioDiff)
-                                )}/un)`}
-                          </span>
-                        )}
-                      </div>
-
-                      <div
-                        className={`font-extrabold ${
-                          rowLucroPositivo ? 'text-emerald-700' : 'text-red-600'
-                        }`}
-                      >
-                        Lucro: {formatCurrency(item.calc.lucroRealLote)} (
-                        {formatPercent(item.calc.margemRealLotePct)})
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Botão secundário "+ Adicionar Sabor ao Lote" + Observação */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-              {!editing && (
-                <button
-                  type="button"
-                  onClick={handleAddFlavorRow}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border-2 border-dashed border-brand/40 hover:border-brand text-brand hover:bg-brand-soft text-xs font-extrabold transition-colors cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>+ Adicionar Sabor ao Lote</span>
-                </button>
-              )}
-
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+          {/* Busca textual */}
+          <div className="lg:col-span-4">
+            <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
+              Buscar por Sabor ou Código do Lote
+            </label>
+            <div className="relative">
+              <Search className="w-4 h-4 text-[#9c867c] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                value={observacoes}
-                onChange={(e) => setObservacoes(e.target.value)}
-                placeholder="Observação geral do lote do dia (opcional)..."
-                className="flex-1 max-w-md px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-xs"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Ex: Ninho, LOTE-20261205..."
+                className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-sm"
               />
             </div>
+          </div>
 
-            {/* Prévia Consolidada da Baixa Automática de Estoque */}
-            {!editing && consolidatedStockDeduction.length > 0 && (
-              <div className="rounded-xl border border-[#e8dfd4] bg-[#faf6f1] p-4 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="flex items-center gap-2 text-xs font-extrabold text-[#2b1b17] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={darBaixaEstoque}
-                      onChange={(e) => setDarBaixaEstoque(e.target.checked)}
-                      className="w-4 h-4 accent-brand rounded"
-                    />
-                    <PackageMinus className="w-4 h-4 text-brand" />
-                    <span>
-                      Baixa Automática Consolidada de Estoque (
-                      {consolidatedStockDeduction.length} insumos)
-                    </span>
-                  </label>
-                  {darBaixaEstoque && stockAlertsCount > 0 && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-extrabold">
-                      <AlertTriangle className="w-3 h-3" />
-                      {stockAlertsCount} item(ns) entrarão em alerta
-                    </span>
-                  )}
-                </div>
+          {/* Data Exata */}
+          <div className="lg:col-span-2">
+            <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
+              Data Exata
+            </label>
+            <input
+              type="date"
+              value={exactDate}
+              onChange={(e) => {
+                setExactDate(e.target.value);
+                if (e.target.value) {
+                  setStartDate('');
+                  setEndDate('');
+                  setMonthFilter('');
+                }
+              }}
+              className="w-full px-3 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-xs font-semibold"
+            />
+          </div>
 
-                {darBaixaEstoque && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 max-h-40 overflow-y-auto pr-1">
-                    {consolidatedStockDeduction.map((ing) => {
-                      const isUrgent = ing.statusDepois.status === 'urgente';
-                      const isLow = ing.statusDepois.status === 'baixo';
-                      return (
-                        <div
-                          key={ing.insumo_id}
-                          className="px-3 py-1.5 rounded-lg bg-white border border-[#efe6dc] flex items-center justify-between gap-2 text-[11px]"
-                        >
-                          <span className="font-semibold text-[#2b1b17] truncate">
-                            {ing.nome}
-                          </span>
-                          <span className="inline-flex items-center gap-1 shrink-0">
-                            <strong className="text-red-600">
-                              −{formatNumber(ing.qtdDescontar, 1)}
-                            </strong>
-                            <ArrowRight className="w-3 h-3 text-[#9c867c]" />
-                            <strong
-                              className={
-                                isUrgent
-                                  ? 'text-red-700'
-                                  : isLow
-                                  ? 'text-amber-700'
-                                  : 'text-emerald-700'
-                              }
+          {/* Data Inicial */}
+          <div className="lg:col-span-2">
+            <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
+              Data Inicial
+            </label>
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => {
+                setStartDate(e.target.value);
+                if (e.target.value) {
+                  setExactDate('');
+                  setMonthFilter('');
+                }
+              }}
+              className="w-full px-3 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-xs font-semibold"
+            />
+          </div>
+
+          {/* Data Final */}
+          <div className="lg:col-span-2">
+            <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
+              Data Final
+            </label>
+            <input
+              type="date"
+              value={endDate}
+              onChange={(e) => {
+                setEndDate(e.target.value);
+                if (e.target.value) {
+                  setExactDate('');
+                  setMonthFilter('');
+                }
+              }}
+              className="w-full px-3 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-xs font-semibold"
+            />
+          </div>
+
+          {/* Mês */}
+          <div className="lg:col-span-2">
+            <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
+              Filtrar por Mês
+            </label>
+            <input
+              type="month"
+              value={monthFilter}
+              onChange={(e) => {
+                setMonthFilter(e.target.value);
+                if (e.target.value) {
+                  setExactDate('');
+                  setStartDate('');
+                  setEndDate('');
+                }
+              }}
+              className="w-full px-3 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-xs font-semibold"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* ETAPA 1: Tabela Principal (Histórico de Lotes Agrupado) */}
+      {loading ? (
+        <LoadingState message="Carregando histórico de lotes..." />
+      ) : groupedBatches.length === 0 ? (
+        <EmptyState
+          icon={Factory}
+          title={
+            hasActiveFilters
+              ? 'Nenhum lote encontrado nesse filtro'
+              : 'Nenhum lote lançado ainda'
+          }
+          description={
+            hasActiveFilters
+              ? 'Tente limpar os filtros ou escolher outro período.'
+              : 'Clique em "+ Novo Lote de Produção" no topo da tela para lançar a produção do dia.'
+          }
+          actionLabel={
+            hasActiveFilters
+              ? 'Limpar Filtros'
+              : receitas.length > 0
+              ? '+ Novo Lote de Produção'
+              : undefined
+          }
+          onAction={
+            hasActiveFilters
+              ? handleClearFilters
+              : receitas.length > 0
+              ? openNewBatchModal
+              : undefined
+          }
+        />
+      ) : (
+        <div className="bg-white rounded-2xl border border-[#eae0d5] shadow-xs overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-[#f0e7dd] bg-[#fcfaf7] text-[11px] font-bold uppercase tracking-wider text-[#8c766d]">
+                  <th className="py-3.5 px-5">Data</th>
+                  <th className="py-3.5 px-4">Código do Lote</th>
+                  <th className="py-3.5 px-4">Sabores Produzidos</th>
+                  <th className="py-3.5 px-4">Total Unidades</th>
+                  <th className="py-3.5 px-4">Custo Total</th>
+                  <th className="py-3.5 px-4">Faturamento</th>
+                  <th className="py-3.5 px-4">Lucro</th>
+                  <th className="py-3.5 px-5 text-right">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#f4ece3] text-sm">
+                {groupedBatches.map((group) => {
+                  const margemLote =
+                    group.faturamentoTotal > 0
+                      ? (group.lucroTotal / group.faturamentoTotal) * 100
+                      : 0;
+                  const isMulti = group.items.length > 1;
+                  const isExpanded = Boolean(expandedGroups[group.groupKey]);
+
+                  return (
+                    <Fragment key={group.groupKey}>
+                      <tr className="hover:bg-[#fdfaf6] transition-colors">
+                        <td className="py-4 px-5 whitespace-nowrap font-bold text-[#2b1b17]">
+                          {formatDate(group.data_producao)}
+                        </td>
+                        <td className="py-4 px-4 whitespace-nowrap">
+                          <p className="font-mono text-xs font-extrabold text-[#2b1b17]">
+                            {group.lote}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-1 mt-1">
+                            {isMulti && (
+                              <span className="px-2 py-0.5 rounded-full bg-brand-soft text-brand text-[10px] font-extrabold">
+                                {group.items.length} sabores
+                              </span>
+                            )}
+                            {group.hasSobras && (
+                              <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-extrabold">
+                                <Recycle className="w-2.5 h-2.5" />
+                                Sobra
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-4 px-4">
+                          <div className="flex flex-wrap gap-1.5 max-w-md">
+                            {group.items.map((it) => (
+                              <span
+                                key={it.id}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#faf6f1] border border-[#efe5da] text-xs font-semibold text-[#2b1b17]"
+                              >
+                                <span>{it.receitas?.nome ?? 'Receita'}</span>
+                                <span className="text-[#8c766d] font-bold">
+                                  ({formatNumber(it.quantidade_real)})
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="py-4 px-4 font-extrabold text-[#2b1b17] whitespace-nowrap">
+                          {formatNumber(group.totalUnidades)} un
+                        </td>
+                        <td className="py-4 px-4 whitespace-nowrap">
+                          <p className="font-bold text-[#2b1b17]">
+                            {formatCurrency(group.custoTotal)}
+                          </p>
+                          <p className="text-[11px] text-[#8c766d]">
+                            {formatCurrency(
+                              group.totalUnidades > 0
+                                ? group.custoTotal / group.totalUnidades
+                                : 0
+                            )}
+                            /un
+                          </p>
+                        </td>
+                        <td className="py-4 px-4 font-semibold text-[#2b1b17] whitespace-nowrap">
+                          {formatCurrency(group.faturamentoTotal)}
+                        </td>
+                        <td className="py-4 px-4 whitespace-nowrap">
+                          <p
+                            className={`font-extrabold ${
+                              group.lucroTotal >= 0
+                                ? 'text-emerald-600'
+                                : 'text-red-600'
+                            }`}
+                          >
+                            {formatCurrency(group.lucroTotal)}
+                          </p>
+                          <p className="text-[11px] text-[#8c766d]">
+                            {formatPercent(margemLote)} margem
+                          </p>
+                        </td>
+                        <td className="py-4 px-5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            {isMulti ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedGroups((prev) => ({
+                                    ...prev,
+                                    [group.groupKey]: !prev[group.groupKey],
+                                  }))
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#f5efe8] hover:bg-[#ebe1d5] text-xs font-bold text-[#54413b] cursor-pointer"
+                                title="Ver sabores deste lote"
+                              >
+                                {isExpanded ? (
+                                  <ChevronUp className="w-3.5 h-3.5" />
+                                ) : (
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                )}
+                                <span>Detalhes</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleEditBatch(group.items[0])}
+                                className="p-2 rounded-xl text-[#6e5a53] hover:text-brand hover:bg-brand-soft transition-colors cursor-pointer"
+                                title="Editar lote"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteGroup(group)}
+                              className="p-2 rounded-xl text-[#6e5a53] hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                              title="Excluir lote"
                             >
-                              {formatNumber(ing.estoqueDepois, 1)} {ing.unidade}
-                            </strong>
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+
+                      {/* Detalhes expansíveis para lotes com múltiplos sabores */}
+                      {isMulti && isExpanded && (
+                        <tr className="bg-[#faf6f1]/80">
+                          <td colSpan={8} className="px-6 py-3">
+                            <div className="space-y-1.5">
+                              {group.items.map((sub) => (
+                                <div
+                                  key={sub.id}
+                                  className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-white border border-[#efe5da] text-xs"
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className="font-bold text-[#2b1b17]">
+                                      {sub.receitas?.nome ?? 'Receita'}
+                                    </span>
+                                    <span className="text-[#8c766d]">
+                                      {formatNumber(sub.quantidade_real)} un •
+                                      Custo {formatCurrency(sub.custo_total_producao)}{' '}
+                                      ({formatCurrency(sub.custo_unitario_real)}/un) •
+                                      Lucro{' '}
+                                      <strong
+                                        className={
+                                          Number(sub.lucro) >= 0
+                                            ? 'text-emerald-700'
+                                            : 'text-red-600'
+                                        }
+                                      >
+                                        {formatCurrency(sub.lucro)}
+                                      </strong>
+                                    </span>
+                                  </div>
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleEditBatch(sub)}
+                                      className="p-1.5 rounded-lg text-[#6e5a53] hover:text-brand hover:bg-brand-soft cursor-pointer"
+                                      title="Editar este sabor"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteItem(sub)}
+                                      className="p-1.5 rounded-lg text-[#6e5a53] hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                                      title="Excluir este sabor"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* ETAPA 2: MODAL DO CARRINHO DE PRODUÇÃO DO DIA                     */}
+      {/* ================================================================= */}
+      <Modal
+        open={batchModalOpen}
+        onClose={() => setBatchModalOpen(false)}
+        title={
+          editing
+            ? `Editar Sabor do Lote ${editing.lote}`
+            : 'Novo Lote de Produção (Carrinho do Dia)'
+        }
+        subtitle="Adicione os sabores produzidos hoje, ajuste quantidades reais ou sobras e confira o lucro do dia."
+        maxWidthClass="max-w-6xl"
+      >
+        <form onSubmit={handleSave} className="space-y-5">
+          {/* Barra superior do modal: Data, Código do Lote Diário e + Adicionar Sabor */}
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3 pb-4 border-b border-[#f0e7dd]">
+            <div className="flex flex-wrap items-end gap-3">
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-[#8c766d] mb-1">
+                  Data da Produção *
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={dataProducao}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    setDataProducao(nextDate);
+                    if (!editing && nextDate) {
+                      setLoteCode(buildDailyBatchCode(nextDate, lotes));
+                    }
+                  }}
+                  className="px-3 py-2 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-xs font-bold"
+                />
               </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-[#8c766d] mb-1">
+                  Código Lote Diário *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={loteCode}
+                  onChange={(e) => setLoteCode(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-xs font-mono font-bold w-44"
+                />
+              </div>
+
+              <div className="flex-1 min-w-[200px]">
+                <label className="block text-[11px] font-bold uppercase text-[#8c766d] mb-1">
+                  Observação do Dia (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={observacoes}
+                  onChange={(e) => setObservacoes(e.target.value)}
+                  placeholder="Ex: Produção de sexta-feira..."
+                  className="w-full px-3 py-2 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-xs"
+                />
+              </div>
+            </div>
+
+            {!editing && (
+              <button
+                type="button"
+                onClick={handleAddFlavorRow}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-bold shadow-xs transition-colors cursor-pointer shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Adicionar Sabor ao Lote</span>
+              </button>
             )}
           </div>
 
-          {/* =============================================================== */}
-          {/* RESUMO DO LOTE DO DIA (FASE 3)                                  */}
-          {/* =============================================================== */}
-          <div className="bg-white rounded-2xl border border-[#eae0d5] shadow-sm overflow-hidden">
+          {/* Linhas de Sabores do Carrinho */}
+          <div className="space-y-4">
+            {computedRows.map((item, index) => {
+              const variacao =
+                item.rendimentoEsperado > 0 && item.qtdReal > 0
+                  ? item.qtdReal - item.rendimentoEsperado
+                  : 0;
+              const rowLucroPositivo = item.calc.lucroRealLote >= 0;
+
+              return (
+                <div
+                  key={item.row.rowKey}
+                  className="rounded-2xl border border-[#e8dfd4] bg-[#fcfaf7] p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-brand">
+                      Sabor #{index + 1}
+                      {item.recipe?.requer_fogo ? ' • 🔥 Vai ao fogo' : ''}
+                    </span>
+
+                    {!editing && rows.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveRow(item.row.rowKey)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Remover</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Grid de Inputs da Linha */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+                    <div className="lg:col-span-4">
+                      <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
+                        Sabor *
+                      </label>
+                      <select
+                        required
+                        value={item.row.receita_id}
+                        onChange={(e) =>
+                          handleChangeRowRecipe(item.row.rowKey, e.target.value)
+                        }
+                        className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-white focus:outline-none focus:border-brand text-sm font-bold text-[#2b1b17]"
+                      >
+                        <option value="">Selecione...</option>
+                        {receitas.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.nome}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="lg:col-span-2">
+                      <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
+                        Qtd Esperada
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        tabIndex={-1}
+                        value={
+                          item.rendimentoEsperado > 0
+                            ? `${formatNumber(item.rendimentoEsperado)} un`
+                            : '-'
+                        }
+                        className="w-full px-2.5 py-2.5 rounded-xl border border-[#ece3d9] bg-[#f3ede5] text-xs font-bold text-[#6e5a53] text-center cursor-default"
+                      />
+                    </div>
+
+                    <div className="lg:col-span-2">
+                      <label className="block text-[11px] font-extrabold text-brand mb-1">
+                        Qtd Real Produzida *
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0.01"
+                        required
+                        value={item.row.quantidade_real}
+                        onChange={(e) =>
+                          handleChangeRowField(
+                            item.row.rowKey,
+                            'quantidade_real',
+                            e.target.value
+                          )
+                        }
+                        className="w-full px-3 py-2.5 rounded-xl border-2 border-brand/45 bg-white focus:outline-none focus:border-brand text-sm font-extrabold text-[#2b1b17]"
+                      />
+                    </div>
+
+                    <div className="lg:col-span-2">
+                      <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
+                        {item.row.usou_estoque_previo
+                          ? 'Custo Padrão (R$)'
+                          : 'Custo Insumos (R$)'}
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        required
+                        disabled={item.row.usou_estoque_previo}
+                        value={item.row.custo_insumos}
+                        onChange={(e) =>
+                          handleChangeRowField(
+                            item.row.rowKey,
+                            'custo_insumos',
+                            e.target.value
+                          )
+                        }
+                        className={`w-full px-3 py-2.5 rounded-xl border text-sm font-semibold ${
+                          item.row.usou_estoque_previo
+                            ? 'border-[#ece3d9] bg-[#f3ede5] text-[#9c867c] line-through cursor-not-allowed'
+                            : 'border-[#e2d6c8] bg-white focus:outline-none focus:border-brand text-[#2b1b17]'
+                        }`}
+                      />
+                    </div>
+
+                    <div className="lg:col-span-2">
+                      <label className="block text-[11px] font-bold text-emerald-700 mb-1">
+                        Preço Venda / un (R$)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        required
+                        value={item.row.preco_venda}
+                        onChange={(e) =>
+                          handleChangeRowField(
+                            item.row.rowKey,
+                            'preco_venda',
+                            e.target.value
+                          )
+                        }
+                        className="w-full px-3 py-2.5 rounded-xl border border-emerald-300 bg-white focus:outline-none focus:border-emerald-600 text-sm font-extrabold text-emerald-800"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Aproveitamento de Sobra / Custo Parcial + Baixa Seletiva */}
+                  <div
+                    className={`rounded-xl border p-3.5 space-y-3 transition-colors ${
+                      item.row.usou_estoque_previo
+                        ? 'bg-emerald-50/75 border-emerald-200'
+                        : 'bg-white border-[#ece3d9]'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-2 text-xs font-extrabold text-[#2b1b17] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={item.row.usou_estoque_previo}
+                          onChange={(e) =>
+                            handleToggleReuse(item.row.rowKey, e.target.checked)
+                          }
+                          className="w-4 h-4 accent-emerald-600 rounded"
+                        />
+                        <Recycle
+                          className={`w-4 h-4 ${
+                            item.row.usou_estoque_previo
+                              ? 'text-emerald-600'
+                              : 'text-[#8c766d]'
+                          }`}
+                        />
+                        <span>
+                          Aproveitamento de Sobra (Não cobrar insumos base)
+                        </span>
+                      </label>
+
+                      {item.row.usou_estoque_previo &&
+                        item.economiaSobras > 0 && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[11px] font-extrabold">
+                            Economia com sobras:{' '}
+                            {formatCurrency(item.economiaSobras)}
+                          </span>
+                        )}
+                    </div>
+
+                    {item.row.usou_estoque_previo && (
+                      <div className="space-y-3 pt-2 border-t border-emerald-200/80">
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                          <div className="sm:col-span-5">
+                            <label className="block text-[11px] font-extrabold text-emerald-900 mb-1">
+                              Custo Parcial dos Insumos (R$) *
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              required
+                              value={item.row.custo_parcial_insumos}
+                              onChange={(e) =>
+                                handleChangeRowField(
+                                  item.row.rowKey,
+                                  'custo_parcial_insumos',
+                                  e.target.value
+                                )
+                              }
+                              placeholder="Ex: 6.50"
+                              className="w-full px-3.5 py-2.5 rounded-xl border-2 border-emerald-500 bg-white focus:outline-none focus:border-emerald-700 text-sm font-extrabold text-emerald-900"
+                            />
+                          </div>
+                          <div className="sm:col-span-7 text-xs text-emerald-900/85">
+                            Informe apenas o valor dos ingredientes{' '}
+                            <strong>novos</strong> usados nesta produção (ou
+                            desmarque abaixo os insumos que já estavam prontos).
+                          </div>
+                        </div>
+
+                        {(recipeIngredientsMap[item.row.receita_id] ?? [])
+                          .filter((ing) => !ing.isPackaging).length > 0 && (
+                          <div className="space-y-1.5">
+                            <p className="text-[11px] font-bold text-emerald-900">
+                              Quais insumos você já tinha prontos e NÃO precisa
+                              dar baixa? (Desmarque o que já estava pronto):
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              {(recipeIngredientsMap[item.row.receita_id] ?? [])
+                                .filter((ing) => !ing.isPackaging)
+                                .map((ing) => {
+                                  const isExcluded =
+                                    item.row.excluded_insumo_ids.includes(
+                                      ing.insumo_id
+                                    );
+                                  const custoItem =
+                                    ing.quantidade_usada * ing.custo_unitario;
+                                  return (
+                                    <button
+                                      key={ing.insumo_id}
+                                      type="button"
+                                      onClick={() =>
+                                        handleToggleExcludeInsumo(
+                                          item.row.rowKey,
+                                          ing.insumo_id
+                                        )
+                                      }
+                                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-all cursor-pointer ${
+                                        isExcluded
+                                          ? 'bg-amber-50 border-amber-300 text-amber-900 line-through opacity-85'
+                                          : 'bg-white border-emerald-300 text-emerald-900 hover:bg-emerald-50'
+                                      }`}
+                                    >
+                                      <span>{isExcluded ? '✕' : '✓'}</span>
+                                      <span>{ing.nome}</span>
+                                      <span className="text-[10px] opacity-75">
+                                        ({formatCurrency(custoItem)})
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Mini Rodapé Calculado da Linha */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#efe6dc] text-xs">
+                    <div className="flex flex-wrap items-center gap-3 text-[#6e5a53]">
+                      <span>
+                        Custo Unit. Real:{' '}
+                        <strong className="text-brand text-sm">
+                          {formatCurrency(item.calc.custoUnitarioReal)}/un
+                        </strong>
+                      </span>
+                      <span className="text-[11px] text-[#8c766d]">
+                        Embalagem (calculada na receita):{' '}
+                        <strong className="text-[#54413b]">
+                          {formatCurrency(item.custoEmbalagemUnidade)}/un
+                        </strong>
+                      </span>
+                      <span>
+                        Faturamento:{' '}
+                        <strong className="text-[#2b1b17]">
+                          {formatCurrency(item.calc.faturamentoPrevistoLote)}
+                        </strong>
+                      </span>
+                      {variacao !== 0 && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                            variacao > 0
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-amber-50 text-amber-800 border border-amber-200'
+                          }`}
+                        >
+                          {variacao > 0 ? (
+                            <CheckCircle2 className="w-3 h-3" />
+                          ) : (
+                            <AlertTriangle className="w-3 h-3" />
+                          )}
+                          {variacao > 0
+                            ? `+${formatNumber(variacao)} un (−${formatCurrency(
+                                Math.abs(item.custoUnitarioDiff)
+                              )}/un)`
+                            : `${formatNumber(variacao)} un (+${formatCurrency(
+                                Math.abs(item.custoUnitarioDiff)
+                              )}/un)`}
+                        </span>
+                      )}
+                    </div>
+
+                    <div
+                      className={`font-extrabold ${
+                        rowLucroPositivo ? 'text-emerald-700' : 'text-red-600'
+                      }`}
+                    >
+                      Lucro: {formatCurrency(item.calc.lucroRealLote)} (
+                      {formatPercent(item.calc.margemRealLotePct)})
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {!editing && (
+            <button
+              type="button"
+              onClick={handleAddFlavorRow}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border-2 border-dashed border-brand/40 hover:border-brand text-brand hover:bg-brand-soft text-xs font-extrabold transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>+ Adicionar Sabor ao Lote</span>
+            </button>
+          )}
+
+          {/* Prévia Consolidada da Baixa Automática de Estoque */}
+          {!editing && consolidatedStockDeduction.length > 0 && (
+            <div className="rounded-xl border border-[#e8dfd4] bg-[#faf6f1] p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-xs font-extrabold text-[#2b1b17] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={darBaixaEstoque}
+                    onChange={(e) => setDarBaixaEstoque(e.target.checked)}
+                    className="w-4 h-4 accent-brand rounded"
+                  />
+                  <PackageMinus className="w-4 h-4 text-brand" />
+                  <span>
+                    Baixa Automática Consolidada de Estoque (
+                    {consolidatedStockDeduction.length} insumos)
+                  </span>
+                </label>
+                {darBaixaEstoque && stockAlertsCount > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-extrabold">
+                    <AlertTriangle className="w-3 h-3" />
+                    {stockAlertsCount} item(ns) entrarão em alerta
+                  </span>
+                )}
+              </div>
+
+              {darBaixaEstoque && (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 max-h-36 overflow-y-auto pr-1">
+                  {consolidatedStockDeduction.map((ing) => {
+                    const isUrgent = ing.statusDepois.status === 'urgente';
+                    const isLow = ing.statusDepois.status === 'baixo';
+                    return (
+                      <div
+                        key={ing.insumo_id}
+                        className="px-3 py-1.5 rounded-lg bg-white border border-[#efe6dc] flex items-center justify-between gap-2 text-[11px]"
+                      >
+                        <span className="font-semibold text-[#2b1b17] truncate">
+                          {ing.nome}
+                        </span>
+                        <span className="inline-flex items-center gap-1 shrink-0">
+                          <strong className="text-red-600">
+                            −{formatNumber(ing.qtdDescontar, 1)}
+                          </strong>
+                          <ArrowRight className="w-3 h-3 text-[#9c867c]" />
+                          <strong
+                            className={
+                              isUrgent
+                                ? 'text-red-700'
+                                : isLow
+                                ? 'text-amber-700'
+                                : 'text-emerald-700'
+                            }
+                          >
+                            {formatNumber(ing.estoqueDepois, 1)} {ing.unidade}
+                          </strong>
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Resumo do Lote do Dia */}
+          <div className="rounded-2xl border border-[#eae0d5] overflow-hidden">
             <div
-              className={`p-6 border-b ${
+              className={`p-5 border-b ${
                 lucroDiaPositivo
                   ? 'bg-emerald-50/90 border-emerald-200'
                   : 'bg-red-50/90 border-red-200'
               }`}
             >
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#54413b]">
                   <Sparkles className="w-4 h-4 text-brand" />
                   Resumo do Lote do Dia • {loteCode || 'LOTE'}
                 </span>
                 <div className="flex flex-wrap items-center gap-2">
                   {daySummary.economiaTotalSobrasDia > 0 && (
-                    <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-600 text-white text-xs font-extrabold">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-xs font-extrabold">
                       <Recycle className="w-3.5 h-3.5" />
                       Economia c/ sobras:{' '}
                       {formatCurrency(daySummary.economiaTotalSobrasDia)}
                     </span>
                   )}
-                  <span className="px-3 py-1 rounded-full bg-white border border-black/10 text-xs font-extrabold text-[#2b1b17]">
+                  <span className="px-2.5 py-0.5 rounded-full bg-white border border-black/10 text-xs font-extrabold text-[#2b1b17]">
                     {rows.length} sabor(es) •{' '}
-                    {formatNumber(daySummary.totalUnidades)} un totais
+                    {formatNumber(daySummary.totalUnidades)} un
                   </span>
                 </div>
               </div>
@@ -1526,7 +2035,7 @@ export default function ProducaoPage() {
                     Lucro Real Total do Dia
                   </p>
                   <p
-                    className={`text-4xl font-extrabold mt-1 ${
+                    className={`text-3xl sm:text-4xl font-extrabold mt-1 ${
                       lucroDiaPositivo ? 'text-emerald-700' : 'text-red-700'
                     }`}
                   >
@@ -1540,10 +2049,10 @@ export default function ProducaoPage() {
                       lucroDiaPositivo ? 'text-emerald-700' : 'text-red-700'
                     }`}
                   >
-                    Margem Real do Dia
+                    Margem Real
                   </p>
                   <p
-                    className={`text-3xl font-extrabold mt-1 ${
+                    className={`text-2xl sm:text-3xl font-extrabold mt-1 ${
                       lucroDiaPositivo ? 'text-emerald-700' : 'text-red-700'
                     }`}
                   >
@@ -1553,83 +2062,88 @@ export default function ProducaoPage() {
               </div>
             </div>
 
-            {/* 4 Blocos do Resumo do Dia */}
             <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[#f0e7dd] bg-[#fcfaf7]">
-              <div className="p-4">
-                <p className="text-[11px] font-bold uppercase text-[#8c766d] flex items-center gap-1">
+              <div className="p-3.5">
+                <p className="text-[10px] font-bold uppercase text-[#8c766d] flex items-center gap-1">
                   <Package className="w-3.5 h-3.5 text-amber-600" />
-                  Total de Insumos
+                  Total Insumos
                 </p>
-                <p className="text-lg font-extrabold text-[#2b1b17] mt-1">
+                <p className="text-base font-extrabold text-[#2b1b17] mt-1">
                   {formatCurrency(daySummary.custoTotalInsumos)}
                 </p>
               </div>
-              <div className="p-4">
-                <p className="text-[11px] font-bold uppercase text-[#8c766d] flex items-center gap-1">
+              <div className="p-3.5">
+                <p className="text-[10px] font-bold uppercase text-[#8c766d] flex items-center gap-1">
                   <Box className="w-3.5 h-3.5 text-purple-600" />
-                  Total de Embalagens
+                  Total Embalagens
                 </p>
-                <p className="text-lg font-extrabold text-[#2b1b17] mt-1">
+                <p className="text-base font-extrabold text-[#2b1b17] mt-1">
                   {formatCurrency(daySummary.custoTotalEmbalagens)}
                 </p>
               </div>
-              <div className="p-4">
-                <p className="text-[11px] font-bold uppercase text-[#8c766d]">
+              <div className="p-3.5">
+                <p className="text-[10px] font-bold uppercase text-[#8c766d]">
                   Fixo + Gás + Mão de Obra
                 </p>
-                <p className="text-lg font-extrabold text-[#2b1b17] mt-1">
+                <p className="text-base font-extrabold text-[#2b1b17] mt-1">
                   {formatCurrency(daySummary.outrosCustosDia)}
                 </p>
-                <p className="text-[10px] text-[#8c766d]">
-                  Custo total: {formatCurrency(daySummary.custoTotalDia)}
-                </p>
               </div>
-              <div className="p-4">
-                <p className="text-[11px] font-bold uppercase text-[#8c766d]">
-                  Faturamento Previsto Total
+              <div className="p-3.5">
+                <p className="text-[10px] font-bold uppercase text-[#8c766d]">
+                  Faturamento Previsto
                 </p>
-                <p className="text-lg font-extrabold text-emerald-700 mt-1">
+                <p className="text-base font-extrabold text-emerald-700 mt-1">
                   {formatCurrency(daySummary.faturamentoTotalDia)}
                 </p>
               </div>
             </div>
+          </div>
 
-            {/* Rodapé de Ação */}
-            <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-t border-[#f0e7dd]">
-              <div className="space-y-1.5">
-                {!editing && (
-                  <label className="flex items-center gap-2 text-xs font-semibold text-[#54413b] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={lancarFinanceiro}
-                      onChange={(e) => setLancarFinanceiro(e.target.checked)}
-                      className="w-4 h-4 accent-brand rounded"
-                    />
-                    <span>
-                      Lançar faturamento previsto no Financeiro ao salvar este
-                      Lote Diário
-                    </span>
-                  </label>
-                )}
-                <p className="flex items-center gap-1.5 text-[11px] text-[#8c766d]">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  Ao salvar, todas as unidades entram automaticamente no Meu
-                  Freezer com snapshot de custo congelado.
-                </p>
-              </div>
+          {/* Rodapé do Modal */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2 border-t border-[#f0e7dd]">
+            <div className="space-y-1">
+              {!editing && (
+                <label className="flex items-center gap-2 text-xs font-semibold text-[#54413b] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={lancarFinanceiro}
+                    onChange={(e) => setLancarFinanceiro(e.target.checked)}
+                    className="w-4 h-4 accent-brand rounded"
+                  />
+                  <span>
+                    Lançar faturamento previsto no Financeiro ao salvar este
+                    Lote Diário
+                  </span>
+                </label>
+              )}
+              <p className="flex items-center gap-1.5 text-[11px] text-[#8c766d]">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                As unidades entram automaticamente no Meu Freezer com snapshot
+                de custo congelado.
+              </p>
+            </div>
 
+            <div className="flex items-center justify-end gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => setBatchModalOpen(false)}
+                className="px-4 py-2.5 rounded-xl text-sm font-semibold text-[#6e5a53] hover:bg-[#f5eee6] transition-colors cursor-pointer"
+              >
+                Cancelar
+              </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-bold shadow-md transition-all cursor-pointer disabled:opacity-50 shrink-0"
+                className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-md transition-all cursor-pointer disabled:opacity-50"
               >
                 <Save className="w-4 h-4" />
                 <span>
                   {saving
                     ? 'Salvando...'
                     : editing
-                    ? 'Atualizar Registro'
-                    : `Salvar Lote do Dia (${rows.length} ${
+                    ? 'Salvar Alterações'
+                    : `Salvar Lote (${rows.length} ${
                         rows.length === 1 ? 'sabor' : 'sabores'
                       })`}
                 </span>
@@ -1637,221 +2151,7 @@ export default function ProducaoPage() {
             </div>
           </div>
         </form>
-      )}
-
-      {/* ================================================================= */}
-      {/* HISTÓRICO DE LOTES LANÇADOS                                       */}
-      {/* ================================================================= */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 pt-2">
-        <div className="bg-white rounded-2xl border border-[#eae0d5] p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-[#8c766d]">
-              Total Produzido
-            </span>
-            <PackageCheck className="w-5 h-5 text-brand" />
-          </div>
-          <p className="text-2xl font-extrabold text-[#2b1b17] mt-2">
-            {formatNumber(historyTotals.unidades)} un
-          </p>
-        </div>
-
-        <div className="bg-white rounded-2xl border border-[#eae0d5] p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-[#8c766d]">
-              Faturamento Previsto
-            </span>
-            <CircleDollarSign className="w-5 h-5 text-blue-600" />
-          </div>
-          <p className="text-2xl font-extrabold text-[#2b1b17] mt-2">
-            {formatCurrency(historyTotals.faturamento)}
-          </p>
-        </div>
-
-        <div className="bg-white rounded-2xl border border-[#eae0d5] p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-[#8c766d]">
-              Custo Total (Snapshot)
-            </span>
-            <Calculator className="w-5 h-5 text-amber-600" />
-          </div>
-          <p className="text-2xl font-extrabold text-[#2b1b17] mt-2">
-            {formatCurrency(historyTotals.custo)}
-          </p>
-        </div>
-
-        <div className="bg-white rounded-2xl border border-[#eae0d5] p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-[#8c766d]">
-              Lucro Acumulado
-            </span>
-            <TrendingUp className="w-5 h-5 text-emerald-600" />
-          </div>
-          <p
-            className={`text-2xl font-extrabold mt-2 ${
-              historyTotals.lucro >= 0 ? 'text-emerald-600' : 'text-red-600'
-            }`}
-          >
-            {formatCurrency(historyTotals.lucro)}
-          </p>
-        </div>
-      </div>
-
-      {/* Busca no Histórico */}
-      <div className="bg-white rounded-2xl border border-[#eae0d5] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-extrabold text-[#2b1b17]">
-            Histórico de Lotes Lançados
-          </h2>
-          <p className="text-xs text-[#8c766d]">
-            Valores congelados na data de cada produção ({filteredLotes.length}{' '}
-            registro(s))
-          </p>
-        </div>
-        <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 text-[#9c867c] absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar por sabor ou lote..."
-            className="w-full pl-10 pr-4 py-2 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-sm"
-          />
-        </div>
-      </div>
-
-      {/* Tabela do Histórico */}
-      {!loading && filteredLotes.length === 0 ? (
-        <EmptyState
-          icon={Factory}
-          title={
-            lotes.length === 0
-              ? 'Nenhum lote lançado ainda'
-              : 'Nenhum lote encontrado'
-          }
-          description="Adicione os sabores produzidos hoje acima e clique em Salvar Lote do Dia."
-        />
-      ) : (
-        <div className="bg-white rounded-2xl border border-[#eae0d5] shadow-xs overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[#f0e7dd] bg-[#fcfaf7] text-[11px] font-bold uppercase tracking-wider text-[#8c766d]">
-                  <th className="py-3.5 px-5">Data / Lote</th>
-                  <th className="py-3.5 px-4">Sabor</th>
-                  <th className="py-3.5 px-4">Qtd. Real</th>
-                  <th className="py-3.5 px-4">Custo Total</th>
-                  <th className="py-3.5 px-4">Faturamento</th>
-                  <th className="py-3.5 px-4">Lucro</th>
-                  <th className="py-3.5 px-5 text-right">Ações</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#f4ece3] text-sm">
-                {filteredLotes.map((item) => {
-                  const margemLote =
-                    Number(item.faturamento) > 0
-                      ? (Number(item.lucro) / Number(item.faturamento)) * 100
-                      : 0;
-
-                  return (
-                    <tr
-                      key={item.id}
-                      className={`hover:bg-[#fdfaf6] transition-colors ${
-                        editing?.id === item.id ? 'bg-brand-soft/60' : ''
-                      }`}
-                    >
-                      <td className="py-4 px-5 whitespace-nowrap">
-                        <p className="font-bold text-[#2b1b17]">
-                          {formatDate(item.data_producao)}
-                        </p>
-                        <p className="text-[11px] font-mono text-[#8c766d]">
-                          {item.lote}
-                        </p>
-                      </td>
-                      <td className="py-4 px-4">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <p className="font-bold text-[#2b1b17]">
-                            {item.receitas?.nome ?? 'Receita'}
-                          </p>
-                          {item.usou_estoque_previo && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-extrabold">
-                              <Recycle className="w-3 h-3" />
-                              Sobra
-                              {Number(item.economia_sobras ?? 0) > 0
-                                ? ` (${formatCurrency(
-                                    Number(item.economia_sobras)
-                                  )})`
-                                : ''}
-                            </span>
-                          )}
-                        </div>
-                        {item.observacoes && (
-                          <p className="text-xs text-[#8c766d] mt-0.5">
-                            {item.observacoes}
-                          </p>
-                        )}
-                      </td>
-                      <td className="py-4 px-4 font-bold text-[#54413b] whitespace-nowrap">
-                        {formatNumber(item.quantidade_real)}{' '}
-                        {item.receitas?.unidade_rendimento ?? 'un'}
-                      </td>
-                      <td className="py-4 px-4 whitespace-nowrap">
-                        <p className="font-bold text-[#2b1b17]">
-                          {formatCurrency(item.custo_total_producao)}
-                        </p>
-                        <p className="text-[11px] text-[#8c766d]">
-                          {formatCurrency(item.custo_unitario_real)}/un
-                        </p>
-                      </td>
-                      <td className="py-4 px-4 whitespace-nowrap">
-                        <p className="font-semibold text-[#2b1b17]">
-                          {formatCurrency(item.faturamento)}
-                        </p>
-                        <p className="text-[11px] text-[#8c766d]">
-                          {formatCurrency(item.valor_unitario_venda)}/un
-                        </p>
-                      </td>
-                      <td className="py-4 px-4 whitespace-nowrap">
-                        <p
-                          className={`font-extrabold ${
-                            Number(item.lucro) >= 0
-                              ? 'text-emerald-600'
-                              : 'text-red-600'
-                          }`}
-                        >
-                          {formatCurrency(item.lucro)}
-                        </p>
-                        <p className="text-[11px] text-[#8c766d]">
-                          {formatPercent(margemLote)} margem
-                        </p>
-                      </td>
-                      <td className="py-4 px-5 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => handleEditBatch(item)}
-                            className="p-2 rounded-xl text-[#6e5a53] hover:text-brand hover:bg-brand-soft transition-colors cursor-pointer"
-                            title="Editar lote"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(item)}
-                            className="p-2 rounded-xl text-[#6e5a53] hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                            title="Excluir lote"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      </Modal>
     </div>
   );
 }
