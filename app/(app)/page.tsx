@@ -31,6 +31,7 @@ import {
   Snowflake,
   Store,
   ShoppingBag,
+  Recycle,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type {
@@ -428,6 +429,24 @@ export default function DashboardPage() {
       5
     );
 
+    const lotesSobrasMes = producoes.filter(
+      (p) =>
+        p.status !== 'cancelado' &&
+        Boolean(p.usou_estoque_previo) &&
+        (!currentMonthPrefix || p.data_producao.startsWith(currentMonthPrefix))
+    );
+    const economiaSobrasMes = lotesSobrasMes.reduce(
+      (sum, p) => sum + Number(p.economia_sobras ?? 0),
+      0
+    );
+    const unidadesSobrasMes = lotesSobrasMes.reduce(
+      (sum, p) => sum + Number(p.quantidade_real ?? 0),
+      0
+    );
+    const economiaSobrasTotal = producoes
+      .filter((p) => p.status !== 'cancelado' && Boolean(p.usou_estoque_previo))
+      .reduce((sum, p) => sum + Number(p.economia_sobras ?? 0), 0);
+
     return {
       totalDindinsCasa,
       totalDindinsComercios,
@@ -439,8 +458,19 @@ export default function DashboardPage() {
       faturamentoVendasPeriodo,
       lucroVendasPeriodo,
       melhoresClientes,
+      economiaSobrasMes,
+      unidadesSobrasMes,
+      lotesSobrasMesCount: lotesSobrasMes.length,
+      economiaSobrasTotal,
     };
-  }, [estoqueCasa, estoqueComercios, vendas, cutoffDate, currentMonthPrefix]);
+  }, [
+    estoqueCasa,
+    estoqueComercios,
+    vendas,
+    producoes,
+    cutoffDate,
+    currentMonthPrefix,
+  ]);
 
   const showOnboarding =
     insumos.length === 0 || receitas.length === 0 || producoes.length === 0;
@@ -671,6 +701,47 @@ export default function DashboardPage() {
                   {formatPercent(distributionKpis.margemVendasMes)}
                 </strong>
               </p>
+            </Link>
+          </div>
+
+          {/* Card Diferencial (FASE 4): Economia com Aproveitamento de Sobras no Mês */}
+          <div className="bg-emerald-50/80 rounded-2xl border border-emerald-200 p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start sm:items-center gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                <Recycle className="w-6 h-6" />
+              </div>
+              <div>
+                <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-800">
+                  Valor Economizado com Aproveitamento de Sobras no Mês
+                </p>
+                <div className="flex flex-wrap items-baseline gap-3 mt-1">
+                  <p className="text-3xl font-extrabold text-emerald-700">
+                    {formatCurrency(distributionKpis.economiaSobrasMes)}
+                  </p>
+                  <span className="text-xs font-bold text-emerald-900/80">
+                    {distributionKpis.lotesSobrasMesCount > 0
+                      ? `${distributionKpis.lotesSobrasMesCount} lote(s) reaproveitado(s) • ${formatNumber(
+                          distributionKpis.unidadesSobrasMes
+                        )} un produzidas`
+                      : 'Nenhum lote de aproveitamento lançado neste mês ainda'}
+                  </span>
+                </div>
+                {distributionKpis.economiaSobrasTotal >
+                  distributionKpis.economiaSobrasMes && (
+                  <p className="text-[11px] font-semibold text-emerald-800/80 mt-0.5">
+                    Economia acumulada histórica:{' '}
+                    {formatCurrency(distributionKpis.economiaSobrasTotal)}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <Link
+              href="/producao"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-emerald-100/70 text-emerald-800 border border-emerald-300 text-xs font-extrabold transition-colors shrink-0 self-start sm:self-auto"
+            >
+              <span>Lançar Aproveitamento</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
 

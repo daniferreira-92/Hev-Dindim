@@ -58,6 +58,8 @@ export interface Receita {
   margem_lucro_desejada: number;
   preco_venda_real: number | null;
   custo_mao_obra_unidade?: number;
+  usa_ingrediente_base_estocavel?: boolean;
+  ingrediente_base_nome?: string | null;
   ativo: boolean;
   created_at: string;
   updated_at: string;
@@ -121,6 +123,8 @@ export interface Producao {
   faturamento: number;
   lucro: number;
   status: StatusProducao;
+  usou_estoque_previo?: boolean;
+  economia_sobras?: number;
   observacoes: string | null;
   created_at: string;
   updated_at: string;

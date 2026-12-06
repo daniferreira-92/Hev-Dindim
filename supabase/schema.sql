@@ -75,6 +75,8 @@ CREATE TABLE IF NOT EXISTS public.receitas (
   margem_lucro_desejada NUMERIC(6, 2) NOT NULL DEFAULT 25.00 CHECK (margem_lucro_desejada >= 0),
   preco_venda_real NUMERIC(12, 2) CHECK (preco_venda_real >= 0),
   custo_mao_obra_unidade NUMERIC(12, 4) NOT NULL DEFAULT 0.0000 CHECK (custo_mao_obra_unidade >= 0),
+  usa_ingrediente_base_estocavel BOOLEAN NOT NULL DEFAULT FALSE,
+  ingrediente_base_nome TEXT,
   ativo BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -145,6 +147,8 @@ CREATE TABLE IF NOT EXISTS public.producao (
     ROUND(((quantidade_real * valor_unitario_venda) - custo_total_producao)::NUMERIC, 2)
   ) STORED,
   status TEXT NOT NULL DEFAULT 'concluido' CHECK (status IN ('planejado', 'em_producao', 'concluido', 'cancelado')),
+  usou_estoque_previo BOOLEAN NOT NULL DEFAULT FALSE,
+  economia_sobras NUMERIC(12, 2) NOT NULL DEFAULT 0.00 CHECK (economia_sobras >= 0),
   observacoes TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

@@ -24,6 +24,7 @@ import {
   ArrowRight,
   PackageMinus,
   Plus,
+  Recycle,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type {
@@ -65,6 +66,7 @@ interface RecipeIngredientStockItem {
   nome: string;
   unidade: string;
   quantidade_usada: number;
+  custo_unitario: number;
   estoque_atual: number;
   conteudo_embalagem: number;
   isPackaging: boolean;
@@ -76,6 +78,9 @@ interface BatchCartRow {
   quantidade_real: string;
   custo_insumos: string;
   preco_venda: string;
+  usou_estoque_previo: boolean;
+  custo_parcial_insumos: string;
+  excluded_insumo_ids: string[];
 }
 
 function parseNum(value: string): number {
@@ -249,6 +254,7 @@ export default function ProducaoPage() {
               nome: ins.nome,
               unidade: ins.unidade,
               quantidade_usada: Number(row.quantidade_usada),
+              custo_unitario: Number(ins.custo_unitario ?? 0),
               estoque_atual: Number(ins.estoque_atual ?? 0),
               conteudo_embalagem: Number(ins.conteudo_embalagem ?? 0),
               isPackaging: packaging,
@@ -293,6 +299,9 @@ export default function ProducaoPage() {
                   quantidade_real: String(rend),
                   custo_insumos: insLote.toFixed(2),
                   preco_venda: preco.toFixed(2),
+                  usou_estoque_previo: false,
+                  custo_parcial_insumos: insLote.toFixed(2),
+                  excluded_insumo_ids: [],
                 },
               ]);
             }
@@ -344,6 +353,9 @@ export default function ProducaoPage() {
         quantidade_real: '',
         custo_insumos: '0.00',
         preco_venda: '0.00',
+        usou_estoque_previo: false,
+        custo_parcial_insumos: '0.00',
+        excluded_insumo_ids: [],
       };
     }
     const bd = recipeCostsMap[recipe.id];
@@ -362,6 +374,9 @@ export default function ProducaoPage() {
       quantidade_real: String(rend),
       custo_insumos: insLote.toFixed(2),
       preco_venda: preco.toFixed(2),
+      usou_estoque_previo: false,
+      custo_parcial_insumos: insLote.toFixed(2),
+      excluded_insumo_ids: [],
     };
   }
 
@@ -392,13 +407,58 @@ export default function ProducaoPage() {
 
   function handleChangeRowField(
     rowKey: string,
-    field: keyof Omit<BatchCartRow, 'rowKey' | 'receita_id'>,
+    field:
+      | 'quantidade_real'
+      | 'custo_insumos'
+      | 'preco_venda'
+      | 'custo_parcial_insumos',
     value: string
   ) {
     setRows((prev) =>
       prev.map((row) =>
         row.rowKey === rowKey ? { ...row, [field]: value } : row
       )
+    );
+  }
+
+  function handleToggleReuse(rowKey: string, checked: boolean) {
+    setRows((prev) =>
+      prev.map((row) => {
+        if (row.rowKey !== rowKey) return row;
+        return {
+          ...row,
+          usou_estoque_previo: checked,
+          custo_parcial_insumos: checked ? row.custo_insumos : row.custo_insumos,
+          excluded_insumo_ids: checked ? row.excluded_insumo_ids : [],
+        };
+      })
+    );
+  }
+
+  function handleToggleExcludeInsumo(rowKey: string, insumoId: string) {
+    setRows((prev) =>
+      prev.map((row) => {
+        if (row.rowKey !== rowKey) return row;
+        const alreadyExcluded = row.excluded_insumo_ids.includes(insumoId);
+        const nextExcluded = alreadyExcluded
+          ? row.excluded_insumo_ids.filter((id) => id !== insumoId)
+          : [...row.excluded_insumo_ids, insumoId];
+
+        // Recalcula automaticamente o custo parcial somando apenas os ingredientes marcados para baixa
+        const recipeIngs = recipeIngredientsMap[row.receita_id] ?? [];
+        const partialSum = recipeIngs
+          .filter((ing) => !ing.isPackaging && !nextExcluded.includes(ing.insumo_id))
+          .reduce(
+            (sum, ing) => sum + ing.quantidade_usada * ing.custo_unitario,
+            0
+          );
+
+        return {
+          ...row,
+          excluded_insumo_ids: nextExcluded,
+          custo_parcial_insumos: partialSum.toFixed(2),
+        };
+      })
     );
   }
 
@@ -410,7 +470,16 @@ export default function ProducaoPage() {
         ? Number(recipe.rendimento_esperado || recipe.rendimento || 0)
         : 0;
       const qtdReal = parseNum(row.quantidade_real);
-      const custoInsumosLote = parseNum(row.custo_insumos);
+      const custoInsumosPadrao = parseNum(row.custo_insumos);
+      const custoInsumosLote = row.usou_estoque_previo
+        ? parseNum(row.custo_parcial_insumos)
+        : custoInsumosPadrao;
+      const economiaSobras = row.usou_estoque_previo
+        ? Math.max(
+            0,
+            Math.round((custoInsumosPadrao - custoInsumosLote) * 100) / 100
+          )
+        : 0;
       const bd = row.receita_id ? recipeCostsMap[row.receita_id] : undefined;
       const custoEmbalagemUnidade =
         editing && editing.receita_id === row.receita_id
@@ -456,6 +525,8 @@ export default function ProducaoPage() {
         recipe,
         rendimentoEsperado,
         qtdReal,
+        custoInsumosPadrao,
+        economiaSobras,
         custoEmbalagemUnidade,
         precoVendaRealUnitario,
         maoDeObraUn,
@@ -488,6 +559,7 @@ export default function ProducaoPage() {
         faturamentoTotalDia:
           acc.faturamentoTotalDia + item.calc.faturamentoPrevistoLote,
         lucroRealTotalDia: acc.lucroRealTotalDia + item.calc.lucroRealLote,
+        economiaTotalSobrasDia: acc.economiaTotalSobrasDia + item.economiaSobras,
       }),
       {
         totalUnidades: 0,
@@ -499,6 +571,7 @@ export default function ProducaoPage() {
         custoTotalDia: 0,
         faturamentoTotalDia: 0,
         lucroRealTotalDia: 0,
+        economiaTotalSobrasDia: 0,
       }
     );
 
@@ -534,6 +607,14 @@ export default function ProducaoPage() {
       if (!item.row.receita_id || item.qtdReal <= 0) continue;
       const recipeIngs = recipeIngredientsMap[item.row.receita_id] ?? [];
       for (const ing of recipeIngs) {
+        // FASE 3: Se marcou Aproveitamento de Sobra e desmarcou este ingrediente, não dá baixa dupla
+        if (
+          item.row.usou_estoque_previo &&
+          !ing.isPackaging &&
+          item.row.excluded_insumo_ids.includes(ing.insumo_id)
+        ) {
+          continue;
+        }
         const perUnitPack =
           item.rendimentoEsperado > 0
             ? ing.quantidade_usada / item.rendimentoEsperado
@@ -606,6 +687,11 @@ export default function ProducaoPage() {
         preco_venda: Number(
           item.preco_venda_definido || item.valor_unitario_venda
         ).toFixed(2),
+        usou_estoque_previo: Boolean(item.usou_estoque_previo),
+        custo_parcial_insumos: Number(item.custo_total_insumos_lote || 0).toFixed(
+          2
+        ),
+        excluded_insumo_ids: [],
       },
     ]);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -665,6 +751,8 @@ export default function ProducaoPage() {
         valor_unitario_venda:
           Math.round(item.precoVendaRealUnitario * 100) / 100,
         status: 'concluido' as const,
+        usou_estoque_previo: item.row.usou_estoque_previo,
+        economia_sobras: Math.round(item.economiaSobras * 100) / 100,
         observacoes: observacoes.trim() || null,
       });
 
@@ -1071,13 +1159,16 @@ export default function ProducaoPage() {
                       {/* Custo Insumos Lote */}
                       <div className="lg:col-span-2">
                         <label className="block text-[11px] font-bold text-[#6e5a53] mb-1">
-                          Custo Insumos (R$)
+                          {item.row.usou_estoque_previo
+                            ? 'Custo Padrão (R$)'
+                            : 'Custo Insumos (R$)'}
                         </label>
                         <input
                           type="number"
                           step="0.01"
                           min="0"
                           required
+                          disabled={item.row.usou_estoque_previo}
                           value={item.row.custo_insumos}
                           onChange={(e) =>
                             handleChangeRowField(
@@ -1086,7 +1177,11 @@ export default function ProducaoPage() {
                               e.target.value
                             )
                           }
-                          className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-white focus:outline-none focus:border-brand text-sm font-semibold text-[#2b1b17]"
+                          className={`w-full px-3 py-2.5 rounded-xl border text-sm font-semibold ${
+                            item.row.usou_estoque_previo
+                              ? 'border-[#ece3d9] bg-[#f3ede5] text-[#9c867c] line-through cursor-not-allowed'
+                              : 'border-[#e2d6c8] bg-white focus:outline-none focus:border-brand text-[#2b1b17]'
+                          }`}
                         />
                       </div>
 
@@ -1111,6 +1206,133 @@ export default function ProducaoPage() {
                           className="w-full px-3 py-2.5 rounded-xl border border-emerald-300 bg-white focus:outline-none focus:border-emerald-600 text-sm font-extrabold text-emerald-800"
                         />
                       </div>
+                    </div>
+
+                    {/* FASE 2 & 3: Switch Aproveitamento de Sobra / Custo Parcial + Baixa Seletiva */}
+                    <div
+                      className={`rounded-xl border p-3.5 space-y-3 transition-colors ${
+                        item.row.usou_estoque_previo
+                          ? 'bg-emerald-50/75 border-emerald-200'
+                          : 'bg-white border-[#ece3d9]'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-2 text-xs font-extrabold text-[#2b1b17] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={item.row.usou_estoque_previo}
+                            onChange={(e) =>
+                              handleToggleReuse(
+                                item.row.rowKey,
+                                e.target.checked
+                              )
+                            }
+                            className="w-4 h-4 accent-emerald-600 rounded"
+                          />
+                          <Recycle
+                            className={`w-4 h-4 ${
+                              item.row.usou_estoque_previo
+                                ? 'text-emerald-600'
+                                : 'text-[#8c766d]'
+                            }`}
+                          />
+                          <span>
+                            Aproveitamento de Sobra (Não cobrar insumos base)
+                          </span>
+                        </label>
+
+                        {item.row.usou_estoque_previo &&
+                          item.economiaSobras > 0 && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[11px] font-extrabold">
+                              Economia com sobras:{' '}
+                              {formatCurrency(item.economiaSobras)}
+                            </span>
+                          )}
+                      </div>
+
+                      {item.row.usou_estoque_previo && (
+                        <div className="space-y-3 pt-2 border-t border-emerald-200/80">
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                            <div className="sm:col-span-5">
+                              <label className="block text-[11px] font-extrabold text-emerald-900 mb-1">
+                                Custo Parcial dos Insumos (R$) *
+                              </label>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                required
+                                value={item.row.custo_parcial_insumos}
+                                onChange={(e) =>
+                                  handleChangeRowField(
+                                    item.row.rowKey,
+                                    'custo_parcial_insumos',
+                                    e.target.value
+                                  )
+                                }
+                                placeholder="Ex: 6.50"
+                                className="w-full px-3.5 py-2.5 rounded-xl border-2 border-emerald-500 bg-white focus:outline-none focus:border-emerald-700 text-sm font-extrabold text-emerald-900"
+                              />
+                            </div>
+                            <div className="sm:col-span-7 text-xs text-emerald-900/85">
+                              Digite apenas o custo dos ingredientes{' '}
+                              <strong>novos</strong> usados nesta receita (ou
+                              desmarque abaixo os insumos que já estavam prontos
+                              para recalcular automaticamente).
+                            </div>
+                          </div>
+
+                          {/* Checklist seletiva de baixa de estoque (FASE 3) */}
+                          {(recipeIngredientsMap[item.row.receita_id] ?? [])
+                            .filter((ing) => !ing.isPackaging).length > 0 && (
+                            <div className="space-y-1.5">
+                              <p className="text-[11px] font-bold text-emerald-900">
+                                Quais insumos você já tinha prontos e NÃO
+                                precisa dar baixa? (Desmarque o que já estava
+                                pronto):
+                              </p>
+                              <div className="flex flex-wrap gap-2">
+                                {(
+                                  recipeIngredientsMap[item.row.receita_id] ??
+                                  []
+                                )
+                                  .filter((ing) => !ing.isPackaging)
+                                  .map((ing) => {
+                                    const isExcluded =
+                                      item.row.excluded_insumo_ids.includes(
+                                        ing.insumo_id
+                                      );
+                                    const custoItem =
+                                      ing.quantidade_usada * ing.custo_unitario;
+                                    return (
+                                      <button
+                                        key={ing.insumo_id}
+                                        type="button"
+                                        onClick={() =>
+                                          handleToggleExcludeInsumo(
+                                            item.row.rowKey,
+                                            ing.insumo_id
+                                          )
+                                        }
+                                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-all cursor-pointer ${
+                                          isExcluded
+                                            ? 'bg-amber-50 border-amber-300 text-amber-900 line-through opacity-85'
+                                            : 'bg-white border-emerald-300 text-emerald-900 hover:bg-emerald-50'
+                                        }`}
+                                      >
+                                        <span>{isExcluded ? '✕' : '✓'}</span>
+                                        <span>{ing.nome}</span>
+                                        <span className="text-[10px] opacity-75">
+                                          ({formatCurrency(custoItem)})
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {/* Mini Rodapé Calculado da Linha */}
@@ -1274,10 +1496,19 @@ export default function ProducaoPage() {
                   <Sparkles className="w-4 h-4 text-brand" />
                   Resumo do Lote do Dia • {loteCode || 'LOTE'}
                 </span>
-                <span className="px-3 py-1 rounded-full bg-white border border-black/10 text-xs font-extrabold text-[#2b1b17]">
-                  {rows.length} sabor(es) •{' '}
-                  {formatNumber(daySummary.totalUnidades)} un totais
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {daySummary.economiaTotalSobrasDia > 0 && (
+                    <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-600 text-white text-xs font-extrabold">
+                      <Recycle className="w-3.5 h-3.5" />
+                      Economia c/ sobras:{' '}
+                      {formatCurrency(daySummary.economiaTotalSobrasDia)}
+                    </span>
+                  )}
+                  <span className="px-3 py-1 rounded-full bg-white border border-black/10 text-xs font-extrabold text-[#2b1b17]">
+                    {rows.length} sabor(es) •{' '}
+                    {formatNumber(daySummary.totalUnidades)} un totais
+                  </span>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-end justify-between gap-4">
@@ -1537,9 +1768,22 @@ export default function ProducaoPage() {
                         </p>
                       </td>
                       <td className="py-4 px-4">
-                        <p className="font-bold text-[#2b1b17]">
-                          {item.receitas?.nome ?? 'Receita'}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-bold text-[#2b1b17]">
+                            {item.receitas?.nome ?? 'Receita'}
+                          </p>
+                          {item.usou_estoque_previo && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-extrabold">
+                              <Recycle className="w-3 h-3" />
+                              Sobra
+                              {Number(item.economia_sobras ?? 0) > 0
+                                ? ` (${formatCurrency(
+                                    Number(item.economia_sobras)
+                                  )})`
+                                : ''}
+                            </span>
+                          )}
+                        </div>
                         {item.observacoes && (
                           <p className="text-xs text-[#8c766d] mt-0.5">
                             {item.observacoes}
