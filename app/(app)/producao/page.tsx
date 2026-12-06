@@ -171,7 +171,6 @@ export default function ProducaoPage() {
   const [loteCode, setLoteCode] = useState<string>('');
   const [observacoes, setObservacoes] = useState<string>('');
   const [darBaixaEstoque, setDarBaixaEstoque] = useState<boolean>(true);
-  const [lancarFinanceiro, setLancarFinanceiro] = useState<boolean>(false);
   const [rows, setRows] = useState<BatchCartRow[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -420,7 +419,6 @@ export default function ProducaoPage() {
     setLoteCode(buildDailyBatchCode(today, lotes));
     setObservacoes('');
     setDarBaixaEstoque(true);
-    setLancarFinanceiro(false);
     setRows(receitas[0] ? [buildRowForRecipe(receitas[0], 'row-1')] : []);
     setBatchModalOpen(true);
   }
@@ -431,7 +429,6 @@ export default function ProducaoPage() {
     setLoteCode(item.lote);
     setObservacoes(item.observacoes ?? '');
     setDarBaixaEstoque(false);
-    setLancarFinanceiro(false);
     setRows([
       {
         rowKey: `edit-${item.id}`,
@@ -804,10 +801,7 @@ export default function ProducaoPage() {
         setEditing(null);
       } else {
         const payloads = validItems.map(buildPayload);
-        const { data: insertedRows, error } = await supabase
-          .from('producao')
-          .insert(payloads)
-          .select('id, faturamento');
+        const { error } = await supabase.from('producao').insert(payloads);
         if (error) throw error;
 
         let baixadosCount = 0;
@@ -847,26 +841,6 @@ export default function ProducaoPage() {
           const firstErr = results.find((r) => r.error)?.error;
           if (firstErr) throw firstErr;
           baixadosCount = updates.length;
-        }
-
-        if (
-          lancarFinanceiro &&
-          daySummary.faturamentoTotalDia > 0 &&
-          insertedRows &&
-          insertedRows.length > 0
-        ) {
-          const { error: finErr } = await supabase.from('financeiro').insert({
-            data_lancamento: prodDate,
-            tipo: 'receita',
-            categoria: 'Venda de Lote',
-            descricao: `${loteCode.trim()} — ${validItems.length} sabor(es), ${formatNumber(
-              daySummary.totalUnidades
-            )} un`,
-            valor: Math.round(daySummary.faturamentoTotalDia * 100) / 100,
-            status: 'pago',
-            producao_id: insertedRows[0].id,
-          });
-          if (finErr) throw finErr;
         }
 
         const stockMsg =
@@ -2102,27 +2076,13 @@ export default function ProducaoPage() {
 
           {/* Rodapé do Modal */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2 border-t border-[#f0e7dd]">
-            <div className="space-y-1">
-              {!editing && (
-                <label className="flex items-center gap-2 text-xs font-semibold text-[#54413b] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={lancarFinanceiro}
-                    onChange={(e) => setLancarFinanceiro(e.target.checked)}
-                    className="w-4 h-4 accent-brand rounded"
-                  />
-                  <span>
-                    Lançar faturamento previsto no Financeiro ao salvar este
-                    Lote Diário
-                  </span>
-                </label>
-              )}
-              <p className="flex items-center gap-1.5 text-[11px] text-[#8c766d]">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                As unidades entram automaticamente no Meu Freezer com snapshot
-                de custo congelado.
-              </p>
-            </div>
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>
+                Ao salvar, todas as unidades entram automaticamente no Meu
+                Freezer com snapshot de custo congelado.
+              </span>
+            </p>
 
             <div className="flex items-center justify-end gap-3 shrink-0">
               <button
