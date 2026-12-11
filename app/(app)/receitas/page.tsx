@@ -23,6 +23,8 @@ import {
   AlertTriangle,
   CheckCircle2,
   CreditCard,
+  FlaskConical,
+  IceCream,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type {
@@ -30,6 +32,8 @@ import type {
   Insumo,
   ReceitaComCusto,
   ReceitaIngrediente,
+  ReceitaSubReceita,
+  TipoReceita,
 } from '@/types/database';
 import {
   formatCurrency,
@@ -57,8 +61,11 @@ const CATEGORIAS_RECEITA = [
   'Frutas',
   'Trufado',
   'Especial',
+  'Geleias & Caldas',
   'Outros',
 ];
+
+const UNIDADES_SUB_RECEITA = ['g', 'ml', 'kg', 'l'] as const;
 
 const TEMPO_PRESETS = [
   { label: '30 min', hours: '0.5' },
@@ -69,11 +76,13 @@ const TEMPO_PRESETS = [
 ];
 
 interface IngredienteDraft {
+  origem: 'insumo' | 'sub_receita';
   insumo_id: string;
   quantidade_usada: string;
 }
 
 interface ReceitaFormState {
+  tipo: TipoReceita;
   nome: string;
   categoria: string;
   descricao: string;
@@ -90,6 +99,7 @@ interface ReceitaFormState {
 const DEFAULT_SUGGESTED_MARKUP_PCT = 100;
 
 const emptyForm: ReceitaFormState = {
+  tipo: 'produto_final',
   nome: '',
   categoria: 'Gourmet',
   descricao: '',
@@ -114,12 +124,16 @@ export default function ReceitasPage() {
   const [ingredientesByReceita, setIngredientesByReceita] = useState<
     Record<string, ReceitaIngrediente[]>
   >({});
+  const [subReceitasByReceita, setSubReceitasByReceita] = useState<
+    Record<string, ReceitaSubReceita[]>
+  >({});
   const [globalConfig, setGlobalConfig] = useState<ConfiguracaoGlobal | null>(
     null
   );
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
   const [search, setSearch] = useState('');
+  const [tipoFilter, setTipoFilter] = useState<'todos' | TipoReceita>('todos');
   const [categoryFilter, setCategoryFilter] = useState('todos');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ReceitaComCusto | null>(null);
@@ -135,24 +149,26 @@ export default function ReceitasPage() {
     async function fetchData() {
       try {
         const supabase = createClient();
-        const [receitasRes, insumosRes, ingRes, bizRes] = await Promise.all([
-          supabase
-            .from('vw_receitas_custos')
-            .select('*')
-            .order('nome', { ascending: true }),
-          supabase
-            .from('insumos')
-            .select('*')
-            .order('nome', { ascending: true }),
-          supabase
-            .from('receita_ingredientes')
-            .select('*, insumos(id, nome, unidade, custo_unitario)'),
-          supabase
-            .from('configuracoes_globais')
-            .select('*')
-            .eq('id', 1)
-            .maybeSingle(),
-        ]);
+        const [receitasRes, insumosRes, ingRes, subRes, bizRes] =
+          await Promise.all([
+            supabase
+              .from('vw_receitas_custos')
+              .select('*')
+              .order('nome', { ascending: true }),
+            supabase
+              .from('insumos')
+              .select('*')
+              .order('nome', { ascending: true }),
+            supabase
+              .from('receita_ingredientes')
+              .select('*, insumos(id, nome, unidade, custo_unitario)'),
+            supabase.from('receita_subreceitas').select('*'),
+            supabase
+              .from('configuracoes_globais')
+              .select('*')
+              .eq('id', 1)
+              .maybeSingle(),
+          ]);
 
         if (receitasRes.error) throw receitasRes.error;
         if (insumosRes.error) throw insumosRes.error;
@@ -170,6 +186,15 @@ export default function ReceitasPage() {
             grouped[row.receita_id].push(row);
           }
           setIngredientesByReceita(grouped);
+
+          const groupedSubs: Record<string, ReceitaSubReceita[]> = {};
+          if (!subRes.error) {
+            for (const row of (subRes.data as ReceitaSubReceita[]) ?? []) {
+              if (!groupedSubs[row.receita_id]) groupedSubs[row.receita_id] = [];
+              groupedSubs[row.receita_id].push(row);
+            }
+          }
+          setSubReceitasByReceita(groupedSubs);
         }
       } catch (err) {
         if (!cancelled) {
@@ -235,9 +260,26 @@ export default function ReceitasPage() {
     return map;
   }, [insumos]);
 
+  const receitasMap = useMemo(() => {
+    const map = new Map<string, ReceitaComCusto>();
+    receitas.forEach((r) => map.set(r.id, r));
+    return map;
+  }, [receitas]);
+
+  const subReceitasDisponiveis = useMemo(
+    () =>
+      receitas.filter(
+        (r) => r.tipo === 'sub_receita' && r.id !== editing?.id
+      ),
+    [receitas, editing]
+  );
+
   const filteredReceitas = useMemo(() => {
     const q = search.trim().toLowerCase();
     return receitas.filter((r) => {
+      const tipoRec: TipoReceita =
+        r.tipo === 'sub_receita' ? 'sub_receita' : 'produto_final';
+      const matchTipo = tipoFilter === 'todos' || tipoRec === tipoFilter;
       const matchCat =
         categoryFilter === 'todos' ||
         (r.categoria ?? 'Outros') === categoryFilter;
@@ -245,22 +287,39 @@ export default function ReceitasPage() {
         !q ||
         r.nome.toLowerCase().includes(q) ||
         (r.descricao ?? '').toLowerCase().includes(q);
-      return matchCat && matchQ;
+      return matchTipo && matchCat && matchQ;
     });
-  }, [receitas, search, categoryFilter]);
+  }, [receitas, search, tipoFilter, categoryFilter]);
 
   const rendimentoNum = Math.max(0, parseNum(form.rendimento));
+  const isFormSubReceita = form.tipo === 'sub_receita';
 
-  // Calcula separadamente Ingredientes vs. Embalagens (multiplicadas pelo rendimento!)
-  const { somaIngredientes, somaEmbalagens } = useMemo(() => {
+  // Calcula separadamente Ingredientes diretos, Sub-receitas (geleias) e Embalagens
+  const { somaIngredientes, somaSubReceitas, somaEmbalagens } = useMemo(() => {
     let ingSum = 0;
+    let subSum = 0;
     let packSum = 0;
 
     for (const row of form.ingredientes) {
+      if (row.origem === 'sub_receita') {
+        if (isFormSubReceita) continue;
+        const subRec = receitasMap.get(row.insumo_id);
+        const qtd = parseNum(row.quantidade_usada);
+        if (subRec && qtd > 0) {
+          const custoPorGrama =
+            Number(subRec.rendimento) > 0
+              ? Number(subRec.custo_total) / Number(subRec.rendimento)
+              : Number(subRec.custo_total_unitario ?? 0);
+          subSum += qtd * custoPorGrama;
+        }
+        continue;
+      }
+
       const insumo = insumosMap.get(row.insumo_id);
       if (!insumo) continue;
-      if (isPackagingInsumo(insumo)) {
-        const effectiveQty = rendimentoNum > 0 ? rendimentoNum : parseNum(row.quantidade_usada);
+      if (!isFormSubReceita && isPackagingInsumo(insumo)) {
+        const effectiveQty =
+          rendimentoNum > 0 ? rendimentoNum : parseNum(row.quantidade_usada);
         packSum += effectiveQty * Number(insumo.custo_unitario);
       } else {
         const qtd = parseNum(row.quantidade_usada);
@@ -269,8 +328,12 @@ export default function ReceitasPage() {
         }
       }
     }
-    return { somaIngredientes: ingSum, somaEmbalagens: packSum };
-  }, [form.ingredientes, insumosMap, rendimentoNum]);
+    return {
+      somaIngredientes: ingSum,
+      somaSubReceitas: subSum,
+      somaEmbalagens: packSum,
+    };
+  }, [form.ingredientes, insumosMap, receitasMap, rendimentoNum, isFormSubReceita]);
 
   const laborFromTimeEstimate = useMemo(() => {
     if (rendimentoNum <= 0) return 0;
@@ -290,7 +353,9 @@ export default function ReceitasPage() {
 
     return calculateRecipePricing({
       somaIngredientes,
+      somaSubReceitas,
       somaEmbalagens,
+      isSubReceita: isFormSubReceita,
       rendimento: rendimentoNum,
       tempoPreparoHoras: parseNum(form.tempo_preparo_horas),
       margemLucroDesejada: globalSummary.markupPadraoPercentual,
@@ -298,15 +363,17 @@ export default function ReceitasPage() {
       custoFixoUnitarioGlobal: globalSummary.custoFixoUnitario,
       custoGasPorLote: globalSummary.custoGasPorLote,
       custoMaoObraHora: globalSummary.valorHoraMaoObra,
-      custoMaoObraUnidadeManual: manualLabor,
-      precoVendaReal: realPrice,
+      custoMaoObraUnidadeManual: isFormSubReceita ? null : manualLabor,
+      precoVendaReal: isFormSubReceita ? null : realPrice,
       taxaCartaoPercentual: globalSummary.taxaCartaoPercentual,
       margemPerdasPercentual: globalSummary.margemPerdasPercentual,
       lucroMinimoPercentual: globalSummary.lucroMinimoPercentual,
     });
   }, [
     somaIngredientes,
+    somaSubReceitas,
     somaEmbalagens,
+    isFormSubReceita,
     rendimentoNum,
     form.tempo_preparo_horas,
     form.requer_fogo,
@@ -315,53 +382,113 @@ export default function ReceitasPage() {
     globalSummary,
   ]);
 
-  function openNewModal() {
+  function openNewModal(initialTipo: TipoReceita = 'produto_final') {
     setEditing(null);
+    const isSub = initialTipo === 'sub_receita';
     setForm({
       ...emptyForm,
+      tipo: initialTipo,
+      categoria: isSub ? 'Geleias & Caldas' : 'Gourmet',
+      rendimento: isSub ? '500' : '12',
+      unidade_rendimento: isSub ? 'g' : 'un',
+      requer_fogo: isSub,
+      tempo_preparo_horas: isSub ? '0.5' : '1',
+      margem_lucro_desejada: isSub
+        ? '0'
+        : String(DEFAULT_SUGGESTED_MARKUP_PCT),
       ingredientes:
         insumos.length > 0
-          ? [{ insumo_id: insumos[0].id, quantidade_usada: '' }]
+          ? [{ origem: 'insumo', insumo_id: insumos[0].id, quantidade_usada: '' }]
           : [],
     });
     setModalOpen(true);
   }
 
+  function handleChangeTipo(nextTipo: TipoReceita) {
+    setForm((prev) => {
+      const isSub = nextTipo === 'sub_receita';
+      return {
+        ...prev,
+        tipo: nextTipo,
+        unidade_rendimento: isSub
+          ? prev.unidade_rendimento === 'un'
+            ? 'g'
+            : prev.unidade_rendimento
+          : 'un',
+        rendimento:
+          !editing && isSub && prev.rendimento === '12'
+            ? '500'
+            : !editing && !isSub && prev.rendimento === '500'
+            ? '12'
+            : prev.rendimento,
+        categoria:
+          isSub && prev.categoria === 'Gourmet'
+            ? 'Geleias & Caldas'
+            : !isSub && prev.categoria === 'Geleias & Caldas'
+            ? 'Gourmet'
+            : prev.categoria,
+        requer_fogo: !editing && isSub ? true : prev.requer_fogo,
+        ingredientes: isSub
+          ? prev.ingredientes.filter((row) => row.origem === 'insumo')
+          : prev.ingredientes,
+      };
+    });
+  }
+
   function openEditModal(receita: ReceitaComCusto) {
     setEditing(receita);
     const existing = ingredientesByReceita[receita.id] ?? [];
+    const existingSubs = subReceitasByReceita[receita.id] ?? [];
     const rendStr = String(receita.rendimento);
+    const tipoRec: TipoReceita =
+      receita.tipo === 'sub_receita' ? 'sub_receita' : 'produto_final';
     const manualLabor = Number(
       receita.custo_mao_obra_unidade_manual ??
         receita.custo_mao_obra_unidade ??
         0
     );
 
+    const ingDrafts: IngredienteDraft[] = [
+      ...existing.map((ing) => {
+        const insumo = insumosMap.get(ing.insumo_id);
+        return {
+          origem: 'insumo' as const,
+          insumo_id: ing.insumo_id,
+          quantidade_usada:
+            tipoRec === 'produto_final' && isPackagingInsumo(insumo)
+              ? rendStr
+              : String(ing.quantidade_usada),
+        };
+      }),
+      ...existingSubs.map((sr) => ({
+        origem: 'sub_receita' as const,
+        insumo_id: sr.sub_receita_id,
+        quantidade_usada: String(sr.quantidade_usada),
+      })),
+    ];
+
     setForm({
+      tipo: tipoRec,
       nome: receita.nome,
-      categoria: receita.categoria ?? 'Gourmet',
+      categoria: receita.categoria ?? (tipoRec === 'sub_receita' ? 'Geleias & Caldas' : 'Gourmet'),
       descricao: receita.descricao ?? '',
       rendimento: rendStr,
-      unidade_rendimento: receita.unidade_rendimento ?? 'un',
+      unidade_rendimento:
+        receita.unidade_rendimento ?? (tipoRec === 'sub_receita' ? 'g' : 'un'),
       requer_fogo: Boolean(receita.requer_fogo),
       tempo_preparo_horas: String(receita.tempo_preparo_horas ?? 1),
       custo_mao_obra_unidade:
-        manualLabor > 0 ? manualLabor.toFixed(2) : '',
+        tipoRec === 'produto_final' && manualLabor > 0
+          ? manualLabor.toFixed(2)
+          : '',
       margem_lucro_desejada: String(receita.margem_lucro_desejada),
       preco_venda_real:
+        tipoRec === 'produto_final' &&
         receita.preco_venda_real !== null &&
         receita.preco_venda_real !== undefined
           ? Number(receita.preco_venda_real).toFixed(2)
           : '',
-      ingredientes: existing.map((ing) => {
-        const insumo = insumosMap.get(ing.insumo_id);
-        return {
-          insumo_id: ing.insumo_id,
-          quantidade_usada: isPackagingInsumo(insumo)
-            ? rendStr
-            : String(ing.quantidade_usada),
-        };
-      }),
+      ingredientes: ingDrafts,
     });
     setModalOpen(true);
   }
@@ -370,8 +497,11 @@ export default function ReceitasPage() {
     setForm((prev) => ({
       ...prev,
       rendimento: nextRendimento,
-      // Sincroniza automaticamente a quantidade de todas as embalagens com o novo rendimento
+      // Sincroniza automaticamente a quantidade de todas as embalagens com o novo rendimento (apenas produto final)
       ingredientes: prev.ingredientes.map((row) => {
+        if (prev.tipo === 'sub_receita' || row.origem === 'sub_receita') {
+          return row;
+        }
         const insumo = insumosMap.get(row.insumo_id);
         if (isPackagingInsumo(insumo)) {
           return { ...row, quantidade_usada: nextRendimento };
@@ -382,21 +512,41 @@ export default function ReceitasPage() {
   }
 
   function addIngredientRow() {
-    if (insumos.length === 0) return;
-    const usedIds = new Set(form.ingredientes.map((i) => i.insumo_id));
-    const nextInsumo = insumos.find((i) => !usedIds.has(i.id)) ?? insumos[0];
-    setForm((prev) => ({
-      ...prev,
-      ingredientes: [
-        ...prev.ingredientes,
-        {
-          insumo_id: nextInsumo.id,
-          quantidade_usada: isPackagingInsumo(nextInsumo)
-            ? prev.rendimento
-            : '',
-        },
-      ],
-    }));
+    if (insumos.length === 0 && subReceitasDisponiveis.length === 0) return;
+    const usedInsIds = new Set(
+      form.ingredientes
+        .filter((i) => i.origem === 'insumo')
+        .map((i) => i.insumo_id)
+    );
+    const nextInsumo = insumos.find((i) => !usedInsIds.has(i.id)) ?? insumos[0];
+    if (nextInsumo) {
+      setForm((prev) => ({
+        ...prev,
+        ingredientes: [
+          ...prev.ingredientes,
+          {
+            origem: 'insumo',
+            insumo_id: nextInsumo.id,
+            quantidade_usada:
+              prev.tipo === 'produto_final' && isPackagingInsumo(nextInsumo)
+                ? prev.rendimento
+                : '',
+          },
+        ],
+      }));
+    } else if (form.tipo === 'produto_final' && subReceitasDisponiveis[0]) {
+      setForm((prev) => ({
+        ...prev,
+        ingredientes: [
+          ...prev.ingredientes,
+          {
+            origem: 'sub_receita',
+            insumo_id: subReceitasDisponiveis[0].id,
+            quantidade_usada: '',
+          },
+        ],
+      }));
+    }
   }
 
   function updateIngredientRow(
@@ -406,9 +556,9 @@ export default function ReceitasPage() {
     setForm((prev) => {
       const next = [...prev.ingredientes];
       const updated = { ...next[index], ...patch };
-      if (patch.insumo_id) {
+      if (updated.origem === 'insumo' && patch.insumo_id) {
         const chosen = insumosMap.get(patch.insumo_id);
-        if (isPackagingInsumo(chosen)) {
+        if (prev.tipo === 'produto_final' && isPackagingInsumo(chosen)) {
           updated.quantidade_usada = prev.rendimento;
         }
       }
@@ -466,33 +616,53 @@ export default function ReceitasPage() {
       return;
     }
 
-    // Agrupa ingredientes; embalagens sempre salvam com quantidade = rendimento
-    const aggregated = new Map<string, number>();
+    // Agrupa insumos diretos e sub-receitas separadamente
+    const aggregatedInsumos = new Map<string, number>();
+    const aggregatedSubReceitas = new Map<string, number>();
+
     for (const row of form.ingredientes) {
       if (!row.insumo_id) continue;
+      if (row.origem === 'sub_receita') {
+        if (form.tipo === 'sub_receita') continue;
+        const qtdSub = parseNum(row.quantidade_usada);
+        if (qtdSub <= 0) continue;
+        aggregatedSubReceitas.set(
+          row.insumo_id,
+          (aggregatedSubReceitas.get(row.insumo_id) ?? 0) + qtdSub
+        );
+        continue;
+      }
+
       const insumo = insumosMap.get(row.insumo_id);
-      const qtd = isPackagingInsumo(insumo)
-        ? rendimento
-        : parseNum(row.quantidade_usada);
+      const qtd =
+        form.tipo === 'produto_final' && isPackagingInsumo(insumo)
+          ? rendimento
+          : parseNum(row.quantidade_usada);
       if (qtd <= 0) continue;
-      aggregated.set(row.insumo_id, (aggregated.get(row.insumo_id) ?? 0) + qtd);
+      aggregatedInsumos.set(
+        row.insumo_id,
+        (aggregatedInsumos.get(row.insumo_id) ?? 0) + qtd
+      );
     }
 
     setSaving(true);
     try {
       const supabase = createClient();
       const receitaPayload = {
+        tipo: form.tipo,
         nome: form.nome.trim(),
         categoria: form.categoria,
         descricao: form.descricao.trim() || null,
         rendimento,
         rendimento_esperado: Math.max(1, Math.round(rendimento)),
-        unidade_rendimento: form.unidade_rendimento.trim() || 'un',
+        unidade_rendimento:
+          form.unidade_rendimento.trim() ||
+          (form.tipo === 'sub_receita' ? 'g' : 'un'),
         requer_fogo: form.requer_fogo,
         tempo_preparo_horas: tempoHoras,
-        custo_mao_obra_unidade: laborManual,
-        margem_lucro_desejada: margem,
-        preco_venda_real: precoReal,
+        custo_mao_obra_unidade: form.tipo === 'sub_receita' ? 0 : laborManual,
+        margem_lucro_desejada: form.tipo === 'sub_receita' ? 0 : margem,
+        preco_venda_real: form.tipo === 'sub_receita' ? null : precoReal,
       };
 
       let receitaId = editing?.id;
@@ -509,6 +679,12 @@ export default function ReceitasPage() {
           .delete()
           .eq('receita_id', editing.id);
         if (delError) throw delError;
+
+        const { error: delSubError } = await supabase
+          .from('receita_subreceitas')
+          .delete()
+          .eq('receita_id', editing.id);
+        if (delSubError) throw delSubError;
       } else {
         const { data, error } = await supabase
           .from('receitas')
@@ -519,8 +695,8 @@ export default function ReceitasPage() {
         receitaId = data.id;
       }
 
-      if (receitaId && aggregated.size > 0) {
-        const rows = Array.from(aggregated.entries()).map(
+      if (receitaId && aggregatedInsumos.size > 0) {
+        const rows = Array.from(aggregatedInsumos.entries()).map(
           ([insumo_id, quantidade_usada]) => ({
             receita_id: receitaId,
             insumo_id,
@@ -531,6 +707,24 @@ export default function ReceitasPage() {
           .from('receita_ingredientes')
           .insert(rows);
         if (ingError) throw ingError;
+      }
+
+      if (
+        receitaId &&
+        form.tipo === 'produto_final' &&
+        aggregatedSubReceitas.size > 0
+      ) {
+        const subRows = Array.from(aggregatedSubReceitas.entries()).map(
+          ([sub_receita_id, quantidade_usada]) => ({
+            receita_id: receitaId,
+            sub_receita_id,
+            quantidade_usada,
+          })
+        );
+        const { error: subErr } = await supabase
+          .from('receita_subreceitas')
+          .insert(subRows);
+        if (subErr) throw subErr;
       }
 
       setFeedback({
@@ -614,14 +808,24 @@ export default function ReceitasPage() {
             Petrolina-PE.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openNewModal}
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-bold shadow-md transition-all cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Nova Receita</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => openNewModal('sub_receita')}
+            className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-sm font-bold transition-all cursor-pointer"
+          >
+            <FlaskConical className="w-4 h-4" />
+            <span>Nova Receita Base (Geleia)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openNewModal('produto_final')}
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-bold shadow-md transition-all cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Nova Receita</span>
+          </button>
+        </div>
       </div>
 
       {feedback && (
@@ -678,30 +882,71 @@ export default function ReceitasPage() {
         </div>
       )}
 
-      {/* Filtros */}
-      <div className="bg-white rounded-2xl border border-[#eae0d5] p-4 flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-[#9c867c] absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar receita por sabor ou descrição..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand text-sm"
-          />
+      {/* Abas de Tipo + Filtros */}
+      <div className="bg-white rounded-2xl border border-[#eae0d5] p-4 space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setTipoFilter('todos')}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+              tipoFilter === 'todos'
+                ? 'bg-[#2b1b17] text-white'
+                : 'bg-[#f5efe8] text-[#5c4942] hover:bg-[#ebe1d5]'
+            }`}
+          >
+            Todas ({receitas.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTipoFilter('produto_final')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+              tipoFilter === 'produto_final'
+                ? 'bg-brand text-white'
+                : 'bg-brand-soft text-brand hover:opacity-90'
+            }`}
+          >
+            <IceCream className="w-3.5 h-3.5" />
+            Produtos Finais ({receitas.filter((r) => r.tipo !== 'sub_receita').length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTipoFilter('sub_receita')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+              tipoFilter === 'sub_receita'
+                ? 'bg-rose-600 text-white'
+                : 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
+            }`}
+          >
+            <FlaskConical className="w-3.5 h-3.5" />
+            Receitas Base / Geleias (
+            {receitas.filter((r) => r.tipo === 'sub_receita').length})
+          </button>
         </div>
-        <select
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value)}
-          className="px-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] text-sm font-medium text-[#2b1b17] focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand"
-        >
-          <option value="todos">Todas as categorias</option>
-          {CATEGORIAS_RECEITA.map((cat) => (
-            <option key={cat} value={cat}>
-              {cat}
-            </option>
-          ))}
-        </select>
+
+        <div className="flex flex-col sm:flex-row gap-3">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-[#9c867c] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar receita por sabor, geleia ou descrição..."
+              className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand text-sm"
+            />
+          </div>
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            className="px-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] text-sm font-medium text-[#2b1b17] focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand"
+          >
+            <option value="todos">Todas as categorias</option>
+            {CATEGORIAS_RECEITA.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {/* Lista de Receitas */}
@@ -723,12 +968,14 @@ export default function ReceitasPage() {
           actionLabel={
             receitas.length === 0 ? 'Criar Primeira Receita' : undefined
           }
-          onAction={receitas.length === 0 ? openNewModal : undefined}
+          onAction={receitas.length === 0 ? () => openNewModal('produto_final') : undefined}
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {filteredReceitas.map((receita) => {
+            const isSubReceita = receita.tipo === 'sub_receita';
             const ings = ingredientesByReceita[receita.id] ?? [];
+            const subs = subReceitasByReceita[receita.id] ?? [];
             const precoReal =
               receita.preco_venda_real !== null &&
               receita.preco_venda_real !== undefined &&
@@ -754,16 +1001,25 @@ export default function ReceitasPage() {
             return (
               <div
                 key={receita.id}
-                className="bg-white rounded-2xl border border-[#eae0d5] shadow-xs hover:shadow-md transition-shadow flex flex-col overflow-hidden"
+                className={`bg-white rounded-2xl border shadow-xs hover:shadow-md transition-shadow flex flex-col overflow-hidden ${
+                  isSubReceita ? 'border-rose-200' : 'border-[#eae0d5]'
+                }`}
               >
                 <div className="p-5 flex-1 space-y-4">
                   {/* Topo do Card */}
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-brand-soft text-brand">
-                          {receita.categoria ?? 'Tradicional'}
-                        </span>
+                        {isSubReceita ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                            <FlaskConical className="w-3 h-3" />
+                            Receita Base
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-brand-soft text-brand">
+                            {receita.categoria ?? 'Tradicional'}
+                          </span>
+                        )}
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#f5efe8] text-[#5c4942]">
                           <Clock className="w-3 h-3" />
                           {formatHoursToLabel(receita.tempo_preparo_horas)}
@@ -799,95 +1055,135 @@ export default function ReceitasPage() {
                     </div>
                   </div>
 
-                  {/* FOCO PRINCIPAL: Preço de Venda Real + Semáforo de Lucro Real */}
-                  <div
-                    className={`p-4 rounded-2xl border ${
-                      isHealthy
-                        ? 'bg-emerald-50/75 border-emerald-200'
-                        : 'bg-red-50/85 border-red-300'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-[#54413b]">
-                          {isRealDefined
-                            ? 'Preço de Venda Real'
-                            : 'Preço Base (sem real definido)'}
-                        </p>
-                        <p className="text-xl font-extrabold text-[#2b1b17] mt-0.5">
-                          {formatCurrency(precoReal)}
-                          <span className="text-xs font-semibold text-[#8c766d] ml-1">
-                            /{receita.unidade_rendimento}
-                          </span>
-                        </p>
+                  {/* FOCO PRINCIPAL: Receita Base (Custo por g/ml) OU Produto Final (Semáforo de Lucro Real) */}
+                  {isSubReceita ? (
+                    <div className="p-4 rounded-2xl border bg-rose-50/75 border-rose-200">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-rose-700">
+                            Custo por {receita.unidade_rendimento}
+                          </p>
+                          <p className="text-xl font-extrabold text-rose-900 mt-0.5">
+                            {formatUnitCost(receita.custo_total_unitario)}
+                            <span className="text-xs font-semibold text-rose-600 ml-1">
+                              /{receita.unidade_rendimento}
+                            </span>
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-[#54413b]">
+                            Custo Total da Base
+                          </p>
+                          <p className="text-xl font-extrabold text-[#2b1b17] mt-0.5">
+                            {formatCurrency(receita.custo_total)}
+                          </p>
+                        </div>
                       </div>
-                      <div className="text-right">
-                        <p
-                          className={`text-[11px] font-bold uppercase tracking-wider flex items-center justify-end gap-1 ${
-                            isHealthy ? 'text-emerald-700' : 'text-red-700'
-                          }`}
-                        >
-                          {!isHealthy && (
-                            <AlertTriangle className="w-3.5 h-3.5 animate-pulse" />
-                          )}
-                          Lucro Real
-                        </p>
-                        <p
-                          className={`text-xl font-extrabold mt-0.5 ${
-                            isHealthy ? 'text-emerald-700' : 'text-red-700'
-                          }`}
-                        >
-                          {formatCurrency(lucroReal)}
-                        </p>
-                        <span
-                          className={`inline-block text-[11px] font-extrabold px-2 py-0.5 rounded-full ${
-                            isHealthy
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-red-100 text-red-800'
-                          }`}
-                        >
-                          {formatPercent(margemReal)}{' '}
-                          {isHealthy ? 'saudável' : 'abaixo do mín.'}
+                      <div className="mt-2.5 pt-2 border-t border-rose-200/80 flex items-center justify-between text-[11px] text-rose-800">
+                        <span>Disponível no dropdown dos dindins</span>
+                        <strong className="text-rose-900">
+                          Rende {formatNumber(receita.rendimento)}{' '}
+                          {receita.unidade_rendimento}
+                        </strong>
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      className={`p-4 rounded-2xl border ${
+                        isHealthy
+                          ? 'bg-emerald-50/75 border-emerald-200'
+                          : 'bg-red-50/85 border-red-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-[#54413b]">
+                            {isRealDefined
+                              ? 'Preço de Venda Real'
+                              : 'Preço Base (sem real definido)'}
+                          </p>
+                          <p className="text-xl font-extrabold text-[#2b1b17] mt-0.5">
+                            {formatCurrency(precoReal)}
+                            <span className="text-xs font-semibold text-[#8c766d] ml-1">
+                              /{receita.unidade_rendimento}
+                            </span>
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p
+                            className={`text-[11px] font-bold uppercase tracking-wider flex items-center justify-end gap-1 ${
+                              isHealthy ? 'text-emerald-700' : 'text-red-700'
+                            }`}
+                          >
+                            {!isHealthy && (
+                              <AlertTriangle className="w-3.5 h-3.5 animate-pulse" />
+                            )}
+                            Lucro Real
+                          </p>
+                          <p
+                            className={`text-xl font-extrabold mt-0.5 ${
+                              isHealthy ? 'text-emerald-700' : 'text-red-700'
+                            }`}
+                          >
+                            {formatCurrency(lucroReal)}
+                          </p>
+                          <span
+                            className={`inline-block text-[11px] font-extrabold px-2 py-0.5 rounded-full ${
+                              isHealthy
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-red-100 text-red-800'
+                            }`}
+                          >
+                            {formatPercent(margemReal)}{' '}
+                            {isHealthy ? 'saudável' : 'abaixo do mín.'}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Preço Sugerido discreto / secundário */}
+                      <div className="mt-2.5 pt-2 border-t border-black/10 flex items-center justify-between text-[11px] text-[#6e5a53]">
+                        <span>
+                          Custo Total Unitário:{' '}
+                          <strong className="text-[#2b1b17]">
+                            {formatCurrency(receita.custo_total_unitario)}
+                          </strong>
+                        </span>
+                        <span>
+                          Sugerido:{' '}
+                          <strong className="text-[#54413b]">
+                            {formatCurrency(receita.preco_sugerido_venda)}
+                          </strong>
                         </span>
                       </div>
                     </div>
-
-                    {/* Preço Sugerido discreto / secundário */}
-                    <div className="mt-2.5 pt-2 border-t border-black/10 flex items-center justify-between text-[11px] text-[#6e5a53]">
-                      <span>
-                        Custo Total Unitário:{' '}
-                        <strong className="text-[#2b1b17]">
-                          {formatCurrency(receita.custo_total_unitario)}
-                        </strong>
-                      </span>
-                      <span>
-                        Sugerido:{' '}
-                        <strong className="text-[#54413b]">
-                          {formatCurrency(receita.preco_sugerido_venda)}
-                        </strong>
-                      </span>
-                    </div>
-                  </div>
+                  )}
 
                   {/* Quebra compacta */}
                   <div className="grid grid-cols-3 gap-2 text-center">
                     <div className="p-2 rounded-xl bg-[#faf6f1] border border-[#efe5da]">
                       <p className="text-[10px] font-bold uppercase text-[#8c766d]">
-                        Insumos/un
+                        {isSubReceita ? 'Insumos' : 'Insumos/un'}
                       </p>
                       <p className="text-xs font-extrabold text-[#2b1b17] mt-0.5">
-                        {formatCurrency(receita.custo_insumos_unidade)}
+                        {isSubReceita
+                          ? formatCurrency(receita.custo_insumos_total)
+                          : formatCurrency(receita.custo_insumos_unidade)}
                       </p>
                     </div>
                     <div className="p-2 rounded-xl bg-[#faf6f1] border border-[#efe5da]">
                       <p className="text-[10px] font-bold uppercase text-[#8c766d]">
-                        Fixo+Gás
+                        {isSubReceita ? 'Gás/lote' : 'Fixo+Gás'}
                       </p>
                       <p className="text-xs font-extrabold text-[#2b1b17] mt-0.5">
-                        {formatCurrency(
-                          Number(receita.custo_fixo_unidade) +
-                            Number(receita.custo_gas_unidade || 0)
-                        )}
+                        {isSubReceita
+                          ? formatCurrency(
+                              Number(receita.custo_gas_unidade || 0) *
+                                Number(receita.rendimento || 0)
+                            )
+                          : formatCurrency(
+                              Number(receita.custo_fixo_unidade) +
+                                Number(receita.custo_gas_unidade || 0)
+                            )}
                       </p>
                     </div>
                     <div className="p-2 rounded-xl bg-[#faf6f1] border border-[#efe5da]">
@@ -895,7 +1191,12 @@ export default function ReceitasPage() {
                         Mão de Obra
                       </p>
                       <p className="text-xs font-extrabold text-[#2b1b17] mt-0.5">
-                        {formatCurrency(receita.custo_mao_obra_unidade)}
+                        {isSubReceita
+                          ? formatCurrency(
+                              Number(receita.custo_mao_obra_unidade || 0) *
+                                Number(receita.rendimento || 0)
+                            )
+                          : formatCurrency(receita.custo_mao_obra_unidade)}
                       </p>
                     </div>
                   </div>
@@ -904,7 +1205,12 @@ export default function ReceitasPage() {
                   <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#8c766d]">
                     <span className="flex items-center gap-1.5">
                       <Layers className="w-3.5 h-3.5" />
-                      {ings.length} ingrediente(s)
+                      {ings.length} insumo(s)
+                      {subs.length > 0 && (
+                        <span className="text-rose-700">
+                          + {subs.length} base(s)
+                        </span>
+                      )}
                     </span>
                     <span>
                       Rende {formatNumber(receita.rendimento)}{' '}
@@ -918,7 +1224,9 @@ export default function ReceitasPage() {
                   onClick={() => openEditModal(receita)}
                   className="w-full py-2.5 px-5 bg-[#fcfaf7] hover:bg-brand-soft border-t border-[#f0e7dd] text-xs font-bold text-[#5b4740] hover:text-brand transition-colors cursor-pointer"
                 >
-                  Editar Preço Real & Ficha Técnica
+                  {isSubReceita
+                    ? 'Editar Receita Base & Custo por Grama'
+                    : 'Editar Preço Real & Ficha Técnica'}
                 </button>
               </div>
             );
@@ -935,18 +1243,69 @@ export default function ReceitasPage() {
         maxWidthClass="max-w-3xl"
       >
         <form onSubmit={handleSave} className="space-y-5">
+          {/* Seletor de Tipo: Produto Final (Dindim) vs Receita Base (Sub-receita / Geleia) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => handleChangeTipo('produto_final')}
+              className={`flex items-start gap-3 p-3 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                !isFormSubReceita
+                  ? 'border-brand bg-brand-soft/45'
+                  : 'border-[#e8dfd4] bg-[#fcfaf7] hover:border-[#d5c7b8]'
+              }`}
+            >
+              <div className="p-2 rounded-lg bg-brand-soft text-brand shrink-0">
+                <IceCream className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="text-xs font-extrabold text-[#2b1b17]">
+                  Produto Final (Dindim)
+                </p>
+                <p className="text-[11px] text-[#6e5a53] mt-0.5">
+                  Vendido em unidades. Pode usar insumos e sub-receitas (geleias).
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleChangeTipo('sub_receita')}
+              className={`flex items-start gap-3 p-3 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                isFormSubReceita
+                  ? 'border-rose-500 bg-rose-50/75'
+                  : 'border-[#e8dfd4] bg-[#fcfaf7] hover:border-[#d5c7b8]'
+              }`}
+            >
+              <div className="p-2 rounded-lg bg-rose-100 text-rose-700 shrink-0">
+                <FlaskConical className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="text-xs font-extrabold text-[#2b1b17]">
+                  Receita Base (Sub-receita / Geleia)
+                </p>
+                <p className="text-[11px] text-[#6e5a53] mt-0.5">
+                  Rendimento em g/ml. Calcula custo por grama para usar nos dindins.
+                </p>
+              </div>
+            </button>
+          </div>
+
           {/* Linha 1: Nome + Categoria */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
               <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-                Nome da Receita *
+                {isFormSubReceita ? 'Nome da Receita Base *' : 'Nome da Receita *'}
               </label>
               <input
                 type="text"
                 required
                 value={form.nome}
                 onChange={(e) => setForm({ ...form, nome: e.target.value })}
-                placeholder="Ex: Dindin Gourmet de Ninho com Nutella"
+                placeholder={
+                  isFormSubReceita
+                    ? 'Ex: Geleia de Morango Artesanal'
+                    : 'Ex: Dindin Gourmet de Ninho com Nutella'
+                }
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
               />
             </div>
@@ -977,18 +1336,37 @@ export default function ReceitasPage() {
               <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
                 Rendimento ({form.unidade_rendimento || 'un'}) *
               </label>
-              <input
-                type="number"
-                step="any"
-                min="0.01"
-                required
-                value={form.rendimento}
-                onChange={(e) => handleRendimentoChange(e.target.value)}
-                placeholder="Ex: 12"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm font-bold"
-              />
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  step="any"
+                  min="0.01"
+                  required
+                  value={form.rendimento}
+                  onChange={(e) => handleRendimentoChange(e.target.value)}
+                  placeholder={isFormSubReceita ? 'Ex: 500' : 'Ex: 12'}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm font-bold"
+                />
+                {isFormSubReceita && (
+                  <select
+                    value={form.unidade_rendimento}
+                    onChange={(e) =>
+                      setForm({ ...form, unidade_rendimento: e.target.value })
+                    }
+                    className="px-3 py-2.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 text-sm font-bold focus:outline-none"
+                  >
+                    {UNIDADES_SUB_RECEITA.map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
               <p className="text-[11px] text-[#8c766d] mt-1">
-                Atualiza embalagens (× {formatNumber(rendimentoNum)})
+                {isFormSubReceita
+                  ? `Custo dividido por ${formatNumber(rendimentoNum)} ${form.unidade_rendimento}`
+                  : `Atualiza embalagens (× ${formatNumber(rendimentoNum)})`}
               </p>
             </div>
 
@@ -1095,8 +1473,52 @@ export default function ReceitasPage() {
           </div>
 
           {/* ============================================================== */}
-          {/* BLOCO COMERCIAL NO TOPO: CUSTO + SUGERIDO + REAL + LUCRO REAL  */}
+          {/* BLOCO COMERCIAL (Produto Final) OU CUSTO BASE (Sub-receita)    */}
           {/* ============================================================== */}
+          {isFormSubReceita ? (
+            <div className="rounded-2xl border border-rose-200 bg-rose-50/75 p-4 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="p-3 rounded-xl bg-white border border-rose-200">
+                  <span className="block text-[11px] font-bold uppercase tracking-wider text-[#8c766d]">
+                    Custo Total da Receita Base
+                  </span>
+                  <p className="text-xl font-extrabold text-[#2b1b17] mt-1">
+                    {formatCurrency(livePricing.custoTotalLote)}
+                  </p>
+                  <p className="text-[11px] text-[#8c766d] mt-0.5">
+                    Insumos + Gás + Mão de Obra
+                  </p>
+                </div>
+
+                <div className="p-3 rounded-xl bg-white border-2 border-rose-300">
+                  <span className="block text-[11px] font-bold uppercase tracking-wider text-rose-700">
+                    Custo por {form.unidade_rendimento || 'g'}
+                  </span>
+                  <p className="text-xl font-extrabold text-rose-800 mt-1">
+                    {formatUnitCost(livePricing.custoTotalUnitario)}
+                    <span className="text-xs font-semibold text-rose-600 ml-1">
+                      /{form.unidade_rendimento || 'g'}
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-rose-700 mt-0.5">
+                    Usado ao vincular esta base nos dindins
+                  </p>
+                </div>
+
+                <div className="p-3 rounded-xl bg-white border border-rose-200">
+                  <span className="block text-[11px] font-bold uppercase tracking-wider text-orange-700">
+                    Custo de Gás no Lote
+                  </span>
+                  <p className="text-xl font-extrabold text-[#2b1b17] mt-1">
+                    {formatCurrency(livePricing.custoGasTotal)}
+                  </p>
+                  <p className="text-[11px] text-[#8c766d] mt-0.5">
+                    {form.requer_fogo ? 'Vai ao fogo ativo' : 'Sem custo de gás'}
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : (
           <div className="rounded-2xl border border-[#e5d9cc] bg-[#fcfaf7] p-4 space-y-4">
             {/* Linha de Custos e Preços */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
@@ -1302,23 +1724,29 @@ export default function ReceitasPage() {
               </div>
             </div>
           </div>
+          )}
 
-          {/* Lista Dinâmica de Ingredientes & Embalagens */}
+          {/* Lista Dinâmica de Ingredientes, Sub-receitas & Embalagens */}
           <div className="space-y-3 pt-1">
             <div className="flex items-center justify-between">
               <div>
                 <label className="text-sm font-bold text-[#2b1b17]">
-                  Ingredientes & Embalagens ({form.ingredientes.length})
+                  {isFormSubReceita
+                    ? `Insumos da Receita Base (${form.ingredientes.length})`
+                    : `Ingredientes, Sub-receitas & Embalagens (${form.ingredientes.length})`}
                 </label>
                 <p className="text-[11px] text-[#8c766d]">
-                  Embalagens (saquinhos/adesivos) multiplicam automaticamente
-                  pelo rendimento ({formatNumber(rendimentoNum)} un).
+                  {isFormSubReceita
+                    ? 'Selecione os ingredientes comprados (ex: Morango, Açúcar) usados para fazer esta base.'
+                    : `Selecione insumos comprados ou suas sub-receitas prontas (geleias). Embalagens acompanham o rendimento (${formatNumber(rendimentoNum)} un).`}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={addIngredientRow}
-                disabled={insumos.length === 0}
+                disabled={
+                  insumos.length === 0 && subReceitasDisponiveis.length === 0
+                }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-brand-soft hover:bg-brand-soft-hover text-brand text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -1334,41 +1762,109 @@ export default function ReceitasPage() {
             ) : (
               <div className="space-y-2">
                 {form.ingredientes.map((row, index) => {
-                  const insumo = insumosMap.get(row.insumo_id);
-                  const isPack = isPackagingInsumo(insumo);
+                  const isSubRow = row.origem === 'sub_receita';
+                  const subRec = isSubRow
+                    ? receitasMap.get(row.insumo_id)
+                    : undefined;
+                  const insumo = !isSubRow
+                    ? insumosMap.get(row.insumo_id)
+                    : undefined;
+                  const isPack =
+                    !isFormSubReceita && !isSubRow && isPackagingInsumo(insumo);
                   const effectiveQty = isPack
                     ? rendimentoNum
                     : parseNum(row.quantidade_usada);
-                  const subtotal = insumo
+
+                  const custoPorGramaSub = subRec
+                    ? Number(subRec.rendimento) > 0
+                      ? Number(subRec.custo_total) / Number(subRec.rendimento)
+                      : Number(subRec.custo_total_unitario ?? 0)
+                    : 0;
+
+                  const subtotal = isSubRow
+                    ? effectiveQty * custoPorGramaSub
+                    : insumo
                     ? effectiveQty * Number(insumo.custo_unitario)
                     : 0;
+
+                  const unidadeRow = isSubRow
+                    ? subRec?.unidade_rendimento ?? 'g'
+                    : insumo?.unidade ?? '';
+
+                  const selectValue = `${isSubRow ? 'sub' : 'ins'}:${row.insumo_id}`;
 
                   return (
                     <div
                       key={index}
                       className={`grid grid-cols-12 gap-2 items-center p-2.5 rounded-xl border ${
-                        isPack
+                        isSubRow
+                          ? 'bg-rose-50/60 border-rose-200'
+                          : isPack
                           ? 'bg-purple-50/50 border-purple-200'
                           : 'bg-[#faf6f1] border-[#efe5da]'
                       }`}
                     >
                       <div className="col-span-12 sm:col-span-5">
                         <select
-                          value={row.insumo_id}
-                          onChange={(e) =>
-                            updateIngredientRow(index, {
-                              insumo_id: e.target.value,
-                            })
-                          }
+                          value={selectValue}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            if (raw.startsWith('sub:')) {
+                              updateIngredientRow(index, {
+                                origem: 'sub_receita',
+                                insumo_id: raw.slice(4),
+                              });
+                            } else {
+                              updateIngredientRow(index, {
+                                origem: 'insumo',
+                                insumo_id: raw.slice(4),
+                              });
+                            }
+                          }}
                           className="w-full px-3 py-2 rounded-lg border border-[#e2d6c8] bg-white text-sm text-[#2b1b17] focus:outline-none focus:border-brand"
                         >
-                          {insumos.map((ins) => (
-                            <option key={ins.id} value={ins.id}>
-                              {ins.nome} ({formatUnitCost(ins.custo_unitario)}/
-                              {ins.unidade})
-                            </option>
-                          ))}
+                          {!isFormSubReceita &&
+                            subReceitasDisponiveis.length > 0 && (
+                              <optgroup label="Sub-receitas Prontas (Geleias / Caldas)">
+                                {subReceitasDisponiveis.map((sr) => {
+                                  const cUnit =
+                                    Number(sr.rendimento) > 0
+                                      ? Number(sr.custo_total) /
+                                        Number(sr.rendimento)
+                                      : Number(sr.custo_total_unitario ?? 0);
+                                  return (
+                                    <option
+                                      key={`sub:${sr.id}`}
+                                      value={`sub:${sr.id}`}
+                                    >
+                                      [Base] {sr.nome} ({formatUnitCost(cUnit)}/
+                                      {sr.unidade_rendimento})
+                                    </option>
+                                  );
+                                })}
+                              </optgroup>
+                            )}
+                          <optgroup label="Insumos Comprados">
+                            {insumos.map((ins) => (
+                              <option
+                                key={`ins:${ins.id}`}
+                                value={`ins:${ins.id}`}
+                              >
+                                {ins.nome} ({formatUnitCost(ins.custo_unitario)}
+                                /{ins.unidade})
+                              </option>
+                            ))}
+                          </optgroup>
                         </select>
+                        {isSubRow && subRec && (
+                          <p className="text-[10px] font-bold text-rose-700 mt-1 flex items-center gap-1">
+                            <FlaskConical className="w-3 h-3" />
+                            Sub-receita: {formatUnitCost(custoPorGramaSub)}/
+                            {subRec.unidade_rendimento} (base rende{' '}
+                            {formatNumber(subRec.rendimento)}{' '}
+                            {subRec.unidade_rendimento})
+                          </p>
+                        )}
                         {isPack && (
                           <p className="text-[10px] font-bold text-purple-700 mt-1 flex items-center gap-1">
                             <Box className="w-3 h-3" />
@@ -1400,7 +1896,7 @@ export default function ReceitasPage() {
                           }`}
                         />
                         <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-[#8c766d]">
-                          {insumo?.unidade ?? ''}
+                          {unidadeRow}
                         </span>
                       </div>
 
@@ -1429,15 +1925,25 @@ export default function ReceitasPage() {
 
                 <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#fcfaf7] border border-[#efe5da] text-xs text-[#54413b]">
                   <span>
-                    Ingredientes no lote:{' '}
+                    Insumos no lote:{' '}
                     <strong>{formatCurrency(somaIngredientes)}</strong>
                   </span>
-                  <span>
-                    Embalagens ({formatNumber(rendimentoNum)} un):{' '}
-                    <strong className="text-purple-700">
-                      {formatCurrency(somaEmbalagens)}
-                    </strong>
-                  </span>
+                  {somaSubReceitas > 0 && (
+                    <span>
+                      Sub-receitas (geleias):{' '}
+                      <strong className="text-rose-700">
+                        {formatCurrency(somaSubReceitas)}
+                      </strong>
+                    </span>
+                  )}
+                  {!isFormSubReceita && (
+                    <span>
+                      Embalagens ({formatNumber(rendimentoNum)} un):{' '}
+                      <strong className="text-purple-700">
+                        {formatCurrency(somaEmbalagens)}
+                      </strong>
+                    </span>
+                  )}
                 </div>
               </div>
             )}

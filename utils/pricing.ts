@@ -289,7 +289,9 @@ export function calculateBatchCosting(
 // ============================================================================
 export interface RecipePricingInputs {
   somaIngredientes: number;
+  somaSubReceitas?: number;
   somaEmbalagens?: number;
+  isSubReceita?: boolean;
   rendimento: number;
   tempoPreparoHoras: number;
   margemLucroDesejada: number;
@@ -393,26 +395,28 @@ export function calculateHourlyRates(
 export function calculateRecipePricing(
   input: RecipePricingInputs
 ): RecipePricingBreakdown {
-  const somaIngredientes = Math.max(0, Number(input.somaIngredientes) || 0);
-  const somaEmbalagens = Math.max(0, Number(input.somaEmbalagens) || 0);
+  const somaIngredientesBase = Math.max(0, Number(input.somaIngredientes) || 0);
+  const somaSubReceitas = Math.max(0, Number(input.somaSubReceitas) || 0);
+  const somaIngredientes = somaIngredientesBase + somaSubReceitas;
+  const somaEmbalagens = input.isSubReceita
+    ? 0
+    : Math.max(0, Number(input.somaEmbalagens) || 0);
   const rendimento = Math.max(0, Number(input.rendimento) || 0);
   const tempoHoras = Math.max(0, Number(input.tempoPreparoHoras) || 0);
   const margemDesejada = Math.max(0, Number(input.margemLucroDesejada) || 0);
   const custoMaoObraHora = Math.max(0, Number(input.custoMaoObraHora) || 0);
-  const taxaCartaoPct = Math.min(
-    99,
-    Math.max(0, Number(input.taxaCartaoPercentual ?? 0) || 0)
-  );
-  const margemPerdasPct = Math.max(
-    0,
-    Number(input.margemPerdasPercentual ?? 0) || 0
-  );
+  const taxaCartaoPct = input.isSubReceita
+    ? 0
+    : Math.min(99, Math.max(0, Number(input.taxaCartaoPercentual ?? 0) || 0));
+  const margemPerdasPct = input.isSubReceita
+    ? 0
+    : Math.max(0, Number(input.margemPerdasPercentual ?? 0) || 0);
   const lucroMinimoPct = Math.max(
     0,
     Number(input.lucroMinimoPercentual ?? 20) || 0
   );
 
-  // 1. Custo de Insumos com Margem de Perdas (%)
+  // 1. Custo de Insumos (+ Sub-receitas) com Margem de Perdas (%)
   const custoInsumosBaseUnidade =
     rendimento > 0 ? somaIngredientes / rendimento : 0;
   const custoPerdaInsumosUnidade =
@@ -425,14 +429,14 @@ export function calculateRecipePricing(
   const custoInsumosTotal =
     somaIngredientes * (1 + margemPerdasPct / 100) + somaEmbalagens;
 
-  // 2. Custo Fixo + Gás
-  const custoFixoUnidade =
-    input.custoFixoUnitarioGlobal !== undefined
-      ? Math.max(0, Number(input.custoFixoUnitarioGlobal) || 0)
-      : rendimento > 0
-      ? (tempoHoras * Math.max(0, Number(input.custoFixoHora) || 0)) /
-        rendimento
-      : 0;
+  // 2. Custo Fixo (zerado em Sub-receitas para evitar rateio em dobro por grama) + Gás
+  const custoFixoUnidade = input.isSubReceita
+    ? 0
+    : input.custoFixoUnitarioGlobal !== undefined
+    ? Math.max(0, Number(input.custoFixoUnitarioGlobal) || 0)
+    : rendimento > 0
+    ? (tempoHoras * Math.max(0, Number(input.custoFixoHora) || 0)) / rendimento
+    : 0;
 
   const custoGasTotal = input.requerFogo
     ? Math.max(0, Number(input.custoGasPorLote) || 0.3)

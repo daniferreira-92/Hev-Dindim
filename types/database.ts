@@ -1,5 +1,9 @@
 export type UnidadeInsumo = 'kg' | 'g' | 'l' | 'ml' | 'un';
 
+export type TipoReceita = 'produto_final' | 'sub_receita';
+
+export type TipoInsumo = 'comprado' | 'produzido';
+
 export type StatusProducao = 'planejado' | 'em_producao' | 'concluido' | 'cancelado';
 
 export type TipoFinanceiro = 'receita' | 'despesa';
@@ -25,6 +29,7 @@ export interface Insumo {
   fornecedor: string | null;
   estoque_atual: number;
   estoque_minimo: number;
+  tipo?: TipoInsumo;
   ativo: boolean;
   created_at: string;
   updated_at: string;
@@ -50,6 +55,7 @@ export interface Receita {
   nome: string;
   descricao: string | null;
   categoria: string | null;
+  tipo?: TipoReceita;
   rendimento: number;
   rendimento_esperado: number;
   unidade_rendimento: string;
@@ -69,6 +75,8 @@ export interface ReceitaComCusto extends Receita {
   custo_mao_obra_unidade_manual?: number;
   custo_fixo_hora: number;
   custo_mao_obra_hora: number;
+  custo_insumos_diretos?: number;
+  custo_sub_receitas_total?: number;
   custo_insumos_total: number;
   custo_total: number;
   custo_insumos_unidade: number;
@@ -102,6 +110,15 @@ export interface ReceitaIngrediente {
   } | null;
 }
 
+export interface ReceitaSubReceita {
+  id: string;
+  user_id: string;
+  receita_id: string;
+  sub_receita_id: string;
+  quantidade_usada: number;
+  created_at: string;
+}
+
 export interface Producao {
   id: string;
   user_id: string;
@@ -130,7 +147,7 @@ export interface Producao {
   updated_at: string;
   receitas?: Pick<
     Receita,
-    'id' | 'nome' | 'unidade_rendimento' | 'requer_fogo' | 'tempo_preparo_horas'
+    'id' | 'nome' | 'tipo' | 'unidade_rendimento' | 'requer_fogo' | 'tempo_preparo_horas'
   > | null;
 }
 
@@ -238,11 +255,13 @@ export interface EstoqueCasaRow {
   user_id: string;
   nome_receita: string;
   categoria: string | null;
+  tipo?: TipoReceita;
   unidade_rendimento: string;
   preco_venda_real: number | null;
   preco_sugerido_venda: number;
   total_produzido: number;
   total_transferido: number;
+  total_consumido_producao?: number;
   estoque_casa: number;
   custo_unitario_real: number;
 }
@@ -253,6 +272,7 @@ export interface EstoqueComercioRow {
   local_nome: string;
   receita_id: string;
   nome_receita: string;
+  tipo?: TipoReceita;
   unidade_rendimento: string;
   preco_venda_real: number | null;
   preco_sugerido_venda: number;

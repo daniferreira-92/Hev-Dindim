@@ -15,10 +15,17 @@ import {
   AlertTriangle,
   Plus,
   Sparkles,
+  FlaskConical,
+  IceCream,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type { EstoqueCasaRow, LocalEstoque } from '@/types/database';
-import { formatCurrency, formatNumber, getTodayISO } from '@/utils/format';
+import {
+  formatCurrency,
+  formatNumber,
+  formatUnitCost,
+  getTodayISO,
+} from '@/utils/format';
 import {
   sumHomeUnits,
   validateTransferFromHome,
@@ -54,6 +61,9 @@ export default function MeuFreezerPage() {
   const [refreshKey, setRefreshKey] = useState(0);
 
   const [search, setSearch] = useState('');
+  const [tabTipo, setTabTipo] = useState<'produto_final' | 'sub_receita'>(
+    'produto_final'
+  );
   const [onlyInStock, setOnlyInStock] = useState(false);
 
   // Modal de envio rápido direto do Meu Freezer
@@ -116,12 +126,26 @@ export default function MeuFreezerPage() {
     };
   }, [refreshKey]);
 
+  const dindinsCasa = useMemo(
+    () => estoqueCasa.filter((r) => r.tipo !== 'sub_receita'),
+    [estoqueCasa]
+  );
+
+  const subReceitasCasa = useMemo(
+    () => estoqueCasa.filter((r) => r.tipo === 'sub_receita'),
+    [estoqueCasa]
+  );
+
   const kpis = useMemo(() => {
-    const totalUnidades = sumHomeUnits(estoqueCasa);
-    const saboresComEstoque = estoqueCasa.filter(
+    const totalUnidades = sumHomeUnits(dindinsCasa);
+    const totalGramasSubReceitas = subReceitasCasa.reduce(
+      (sum, r) => sum + Math.max(0, Number(r.estoque_casa ?? 0)),
+      0
+    );
+    const saboresComEstoque = dindinsCasa.filter(
       (r) => Number(r.estoque_casa) > 0
     ).length;
-    const valorPotencial = estoqueCasa.reduce((sum, r) => {
+    const valorPotencial = dindinsCasa.reduce((sum, r) => {
       const saldo = Math.max(0, Number(r.estoque_casa));
       const preco =
         r.preco_venda_real !== null && Number(r.preco_venda_real) > 0
@@ -136,15 +160,17 @@ export default function MeuFreezerPage() {
 
     return {
       totalUnidades,
+      totalGramasSubReceitas,
       saboresComEstoque,
       valorPotencial,
       custoEstocado,
     };
-  }, [estoqueCasa]);
+  }, [estoqueCasa, dindinsCasa, subReceitasCasa]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return estoqueCasa.filter((row) => {
+    const source = tabTipo === 'sub_receita' ? subReceitasCasa : dindinsCasa;
+    return source.filter((row) => {
       if (onlyInStock && Number(row.estoque_casa) <= 0) return false;
       if (!q) return true;
       return (
@@ -152,7 +178,7 @@ export default function MeuFreezerPage() {
         (row.categoria ?? '').toLowerCase().includes(q)
       );
     });
-  }, [estoqueCasa, search, onlyInStock]);
+  }, [tabTipo, dindinsCasa, subReceitasCasa, search, onlyInStock]);
 
   const selectedTransferRow = useMemo(
     () =>
@@ -177,7 +203,7 @@ export default function MeuFreezerPage() {
 
   function openQuickTransfer(row?: EstoqueCasaRow) {
     const defaultRow =
-      row ?? estoqueCasa.find((r) => Number(r.estoque_casa) > 0) ?? estoqueCasa[0];
+      row ?? dindinsCasa.find((r) => Number(r.estoque_casa) > 0) ?? dindinsCasa[0];
     setTransferForm({
       receita_id: defaultRow?.receita_id ?? '',
       local_id: locais[0]?.id ?? '',
@@ -372,38 +398,86 @@ export default function MeuFreezerPage() {
         </div>
       </div>
 
-      {/* Filtros */}
-      <div className="bg-white rounded-2xl border border-[#eae0d5] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-[#9c867c] absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar sabor no freezer..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand text-sm"
-          />
+      {/* Abas (Dindins Prontos vs Sub-receitas / Geleias) + Filtros */}
+      <div className="bg-white rounded-2xl border border-[#eae0d5] p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTabTipo('produto_final')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                tabTipo === 'produto_final'
+                  ? 'bg-brand text-white shadow-xs'
+                  : 'bg-brand-soft text-brand hover:opacity-90'
+              }`}
+            >
+              <IceCream className="w-4 h-4" />
+              <span>Dindins Prontos ({dindinsCasa.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTabTipo('sub_receita')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                tabTipo === 'sub_receita'
+                  ? 'bg-rose-600 text-white shadow-xs'
+                  : 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
+              }`}
+            >
+              <FlaskConical className="w-4 h-4" />
+              <span>
+                Estoque de Sub-receitas / Geleias ({subReceitasCasa.length})
+              </span>
+              {kpis.totalGramasSubReceitas > 0 && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                    tabTipo === 'sub_receita'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-rose-200/70 text-rose-900'
+                  }`}
+                >
+                  {formatNumber(kpis.totalGramasSubReceitas)} g/ml
+                </span>
+              )}
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setOnlyInStock((v) => !v)}
-            className={`px-4 py-2.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-              onlyInStock
-                ? 'bg-sky-600 text-white border-sky-600'
-                : 'bg-[#fcfaf7] text-[#54413b] border-[#e5d9cc] hover:bg-[#f5eee6]'
-            }`}
-          >
-            {onlyInStock ? 'Mostrando só com estoque' : 'Mostrar só com estoque'}
-          </button>
-          <Link
-            href="/comercios"
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#fcfaf7] hover:bg-[#f5eee6] border border-[#e5d9cc] text-xs font-bold text-[#2b1b17] transition-colors"
-          >
-            <Store className="w-4 h-4 text-brand" />
-            <span>Ver Comércios</span>
-          </Link>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-[#9c867c] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={
+                tabTipo === 'sub_receita'
+                  ? 'Buscar geleia ou receita base no estoque...'
+                  : 'Buscar sabor no freezer...'
+              }
+              className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#e5d9cc] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand text-sm"
+            />
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setOnlyInStock((v) => !v)}
+              className={`px-4 py-2.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                onlyInStock
+                  ? 'bg-sky-600 text-white border-sky-600'
+                  : 'bg-[#fcfaf7] text-[#54413b] border-[#e5d9cc] hover:bg-[#f5eee6]'
+              }`}
+            >
+              {onlyInStock ? 'Mostrando só com estoque' : 'Mostrar só com estoque'}
+            </button>
+            <Link
+              href="/comercios"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#fcfaf7] hover:bg-[#f5eee6] border border-[#e5d9cc] text-xs font-bold text-[#2b1b17] transition-colors"
+            >
+              <Store className="w-4 h-4 text-brand" />
+              <span>Ver Comércios</span>
+            </Link>
+          </div>
         </div>
       </div>
 
@@ -429,6 +503,7 @@ export default function MeuFreezerPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filtered.map((row) => {
+            const isSub = row.tipo === 'sub_receita';
             const saldo = Number(row.estoque_casa);
             const hasStock = saldo > 0;
             const precoAtivo =
@@ -440,15 +515,25 @@ export default function MeuFreezerPage() {
               <div
                 key={row.receita_id}
                 className={`bg-white rounded-2xl border p-5 flex flex-col justify-between gap-4 transition-all ${
-                  hasStock
+                  isSub
+                    ? hasStock
+                      ? 'border-rose-200 hover:border-rose-400 shadow-xs'
+                      : 'border-rose-100 opacity-85'
+                    : hasStock
                     ? 'border-[#eae0d5] hover:border-sky-300 shadow-xs'
                     : 'border-[#efe7de] opacity-80'
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#8c766d]">
-                      {row.categoria || 'Dindin Gourmet'}
+                    <span
+                      className={`text-[10px] font-bold uppercase tracking-wider ${
+                        isSub ? 'text-rose-700' : 'text-[#8c766d]'
+                      }`}
+                    >
+                      {isSub
+                        ? 'Receita Base (Sub-receita)'
+                        : row.categoria || 'Dindin Gourmet'}
                     </span>
                     <h3 className="text-base font-extrabold text-[#2b1b17] truncate mt-0.5">
                       {row.nome_receita}
@@ -458,7 +543,9 @@ export default function MeuFreezerPage() {
                   <div
                     className={`px-3 py-1.5 rounded-2xl text-right shrink-0 border ${
                       hasStock
-                        ? 'bg-sky-50 border-sky-200 text-sky-800'
+                        ? isSub
+                          ? 'bg-rose-50 border-rose-200 text-rose-800'
+                          : 'bg-sky-50 border-sky-200 text-sky-800'
                         : 'bg-[#f6f1eb] border-[#e8dfd4] text-[#8c766d]'
                     }`}
                   >
@@ -466,12 +553,12 @@ export default function MeuFreezerPage() {
                       {formatNumber(saldo)}
                     </p>
                     <p className="text-[10px] font-bold uppercase mt-0.5">
-                      {row.unidade_rendimento} casa
+                      {row.unidade_rendimento} {isSub ? 'disp.' : 'casa'}
                     </p>
                   </div>
                 </div>
 
-                {/* Memória do Fluxo: Produzido - Enviado = Casa */}
+                {/* Memória do Fluxo: Produzido - Enviado/Consumido = Saldo */}
                 <div className="grid grid-cols-3 gap-2 p-3 rounded-xl bg-[#faf6f1] border border-[#f0e6da] text-center text-xs">
                   <div>
                     <span className="text-[10px] font-bold uppercase text-[#8c766d] block">
@@ -483,39 +570,64 @@ export default function MeuFreezerPage() {
                   </div>
                   <div>
                     <span className="text-[10px] font-bold uppercase text-[#8c766d] block">
-                      Enviado
+                      {isSub ? 'Usado' : 'Enviado'}
                     </span>
                     <span className="font-extrabold text-amber-700">
-                      {formatNumber(row.total_transferido)}
+                      {formatNumber(
+                        isSub
+                          ? row.total_consumido_producao ?? 0
+                          : row.total_transferido
+                      )}
                     </span>
                   </div>
                   <div>
                     <span className="text-[10px] font-bold uppercase text-[#8c766d] block">
-                      Custo Real
+                      {isSub
+                        ? `Custo/${row.unidade_rendimento}`
+                        : 'Custo Real'}
                     </span>
                     <span className="font-extrabold text-brand">
-                      {formatCurrency(row.custo_unitario_real)}
+                      {isSub
+                        ? formatUnitCost(row.custo_unitario_real)
+                        : formatCurrency(row.custo_unitario_real)}
                     </span>
                   </div>
                 </div>
 
                 <div className="flex items-center justify-between gap-2 pt-1">
-                  <div className="text-xs text-[#6e5a53]">
-                    Venda:{' '}
-                    <strong className="text-emerald-700">
-                      {formatCurrency(precoAtivo)}/un
-                    </strong>
-                  </div>
+                  {isSub ? (
+                    <>
+                      <div className="text-xs text-[#6e5a53]">
+                        Estoque pronto para dindins
+                      </div>
+                      <Link
+                        href="/producao"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-xs font-bold transition-colors"
+                      >
+                        <Factory className="w-3.5 h-3.5" />
+                        <span>Produzir Base</span>
+                      </Link>
+                    </>
+                  ) : (
+                    <>
+                      <div className="text-xs text-[#6e5a53]">
+                        Venda:{' '}
+                        <strong className="text-emerald-700">
+                          {formatCurrency(precoAtivo)}/un
+                        </strong>
+                      </div>
 
-                  <button
-                    type="button"
-                    disabled={!hasStock}
-                    onClick={() => openQuickTransfer(row)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand-soft hover:bg-brand text-brand hover:text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>Enviar p/ Comércio</span>
-                  </button>
+                      <button
+                        type="button"
+                        disabled={!hasStock}
+                        onClick={() => openQuickTransfer(row)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand-soft hover:bg-brand text-brand hover:text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>Enviar p/ Comércio</span>
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             );
@@ -570,7 +682,7 @@ export default function MeuFreezerPage() {
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:border-brand text-sm font-semibold"
               >
                 <option value="">Selecione um sabor...</option>
-                {estoqueCasa.map((r) => (
+                {dindinsCasa.map((r) => (
                   <option
                     key={r.receita_id}
                     value={r.receita_id}

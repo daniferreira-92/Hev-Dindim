@@ -28,14 +28,17 @@ import {
   FilterX,
   ChevronDown,
   ChevronUp,
+  FlaskConical,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type {
   ConfiguracaoGlobal,
+  EstoqueCasaRow,
   Insumo,
   Producao,
   ReceitaComCusto,
   ReceitaIngrediente,
+  ReceitaSubReceita,
 } from '@/types/database';
 import {
   formatCurrency,
@@ -146,6 +149,12 @@ export default function ProducaoPage() {
   const [recipeIngredientsMap, setRecipeIngredientsMap] = useState<
     Record<string, RecipeIngredientStockItem[]>
   >({});
+  const [recipeSubReceitasMap, setRecipeSubReceitasMap] = useState<
+    Record<string, ReceitaSubReceita[]>
+  >({});
+  const [estoqueCasaMap, setEstoqueCasaMap] = useState<
+    Record<string, EstoqueCasaRow>
+  >({});
   const [fallbackPackagingUnit, setFallbackPackagingUnit] = useState<number>(0);
   const [globalConfig, setGlobalConfig] = useState<GlobalCostInputs>(
     DEFAULT_GLOBAL_CONFIG
@@ -190,7 +199,7 @@ export default function ProducaoPage() {
         let lotesQuery = supabase
           .from('producao')
           .select(
-            '*, receitas(id, nome, unidade_rendimento, requer_fogo, tempo_preparo_horas)'
+            '*, receitas(id, nome, tipo, unidade_rendimento, requer_fogo, tempo_preparo_horas)'
           );
 
         if (exactDate) {
@@ -215,7 +224,7 @@ export default function ProducaoPage() {
           .order('data_producao', { ascending: false })
           .order('created_at', { ascending: false });
 
-        const [lotesRes, receitasRes, ingRes, globalRes, insRes] =
+        const [lotesRes, receitasRes, ingRes, subRes, estoqueRes, globalRes, insRes] =
           await Promise.all([
             lotesQuery,
             supabase
@@ -227,6 +236,8 @@ export default function ProducaoPage() {
               .select(
                 'receita_id, insumo_id, quantidade_usada, insumos(id, nome, unidade, custo_unitario, estoque_atual, conteudo_embalagem)'
               ),
+            supabase.from('receita_subreceitas').select('*'),
+            supabase.from('vw_estoque_casa').select('*'),
             supabase
               .from('configuracoes_globais')
               .select('*')
@@ -337,8 +348,45 @@ export default function ProducaoPage() {
                 Number(row.quantidade_usada) * Number(ins.custo_unitario);
             }
           }
+          // Adiciona custo das sub-receitas vinculadas ao custoInsumosLote do dindin
+          const loadedReceitasMap = new Map(
+            loadedReceitas.map((r) => [r.id, r])
+          );
+          const subMap: Record<string, ReceitaSubReceita[]> = {};
+          if (!subRes.error) {
+            for (const sr of (subRes.data as ReceitaSubReceita[]) ?? []) {
+              if (!subMap[sr.receita_id]) subMap[sr.receita_id] = [];
+              subMap[sr.receita_id].push(sr);
+
+              const subRec = loadedReceitasMap.get(sr.sub_receita_id);
+              if (subRec) {
+                if (!breakdownMap[sr.receita_id]) {
+                  breakdownMap[sr.receita_id] = {
+                    custoInsumosLote: 0,
+                    custoEmbalagemUnidade: 0,
+                  };
+                }
+                const custoPorUnidadeSub =
+                  Number(subRec.rendimento) > 0
+                    ? Number(subRec.custo_total) / Number(subRec.rendimento)
+                    : Number(subRec.custo_total_unitario ?? 0);
+                breakdownMap[sr.receita_id].custoInsumosLote +=
+                  Number(sr.quantidade_usada) * custoPorUnidadeSub;
+              }
+            }
+          }
+
+          const casaMap: Record<string, EstoqueCasaRow> = {};
+          if (!estoqueRes.error) {
+            for (const row of (estoqueRes.data as EstoqueCasaRow[]) ?? []) {
+              casaMap[row.receita_id] = row;
+            }
+          }
+
           setRecipeCostsMap(breakdownMap);
           setRecipeIngredientsMap(ingStockMap);
+          setRecipeSubReceitasMap(subMap);
+          setEstoqueCasaMap(casaMap);
         }
       } catch (err) {
         if (!cancelled) {
@@ -390,14 +438,16 @@ export default function ProducaoPage() {
         excluded_insumo_ids: [],
       };
     }
+    const isSub = recipe.tipo === 'sub_receita';
     const bd = recipeCostsMap[recipe.id];
     const insLote = bd
       ? bd.custoInsumosLote
       : Number(recipe.custo_insumos_total ?? 0);
-    const preco =
-      recipe.preco_venda_real !== null && Number(recipe.preco_venda_real) > 0
-        ? Number(recipe.preco_venda_real)
-        : Number(recipe.preco_sugerido_venda ?? 0);
+    const preco = isSub
+      ? 0
+      : recipe.preco_venda_real !== null && Number(recipe.preco_venda_real) > 0
+      ? Number(recipe.preco_venda_real)
+      : Number(recipe.preco_sugerido_venda ?? 0);
     const rend = Number(recipe.rendimento_esperado || recipe.rendimento || 12);
 
     return {
@@ -549,20 +599,23 @@ export default function ProducaoPage() {
             Math.round((custoInsumosPadrao - custoInsumosLote) * 100) / 100
           )
         : 0;
+      const isSub = recipe?.tipo === 'sub_receita';
       const bd = row.receita_id ? recipeCostsMap[row.receita_id] : undefined;
-      const custoEmbalagemUnidade =
-        editing && editing.receita_id === row.receita_id
-          ? Number(editing.custo_embalagem_unidade || 0)
-          : bd && bd.custoEmbalagemUnidade > 0
-          ? bd.custoEmbalagemUnidade
-          : fallbackPackagingUnit;
-      const precoVendaRealUnitario = parseNum(row.preco_venda);
+      const custoEmbalagemUnidade = isSub
+        ? 0
+        : editing && editing.receita_id === row.receita_id
+        ? Number(editing.custo_embalagem_unidade || 0)
+        : bd && bd.custoEmbalagemUnidade > 0
+        ? bd.custoEmbalagemUnidade
+        : fallbackPackagingUnit;
+      const precoVendaRealUnitario = isSub ? 0 : parseNum(row.preco_venda);
       const maoDeObraUn = Number(recipe?.custo_mao_obra_unidade ?? 0);
+      const custoFixoUnidadeRow = isSub ? 0 : globalSummary.custoFixoUnitario;
 
       const calc = calculateProductionBatch({
         custoInsumosLote,
         custoEmbalagemUnidade,
-        custoFixoUnitario: globalSummary.custoFixoUnitario,
+        custoFixoUnitario: custoFixoUnidadeRow,
         requerFogo: Boolean(recipe?.requer_fogo),
         custoGasPorLote: globalSummary.custoGasPorLote,
         maoDeObraUnitaria: maoDeObraUn,
@@ -575,7 +628,7 @@ export default function ProducaoPage() {
           ? calculateProductionBatch({
               custoInsumosLote,
               custoEmbalagemUnidade,
-              custoFixoUnitario: globalSummary.custoFixoUnitario,
+              custoFixoUnitario: custoFixoUnidadeRow,
               requerFogo: Boolean(recipe?.requer_fogo),
               custoGasPorLote: globalSummary.custoGasPorLote,
               maoDeObraUnitaria: maoDeObraUn,
@@ -727,6 +780,72 @@ export default function ProducaoPage() {
       ).length,
     [consolidatedStockDeduction]
   );
+
+  // Movimentação de Estoque de Sub-receitas (entradas de geleia produzida + baixas consumidas nos dindins)
+  const consolidatedSubRecipeMovements = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        sub_receita_id: string;
+        nome: string;
+        unidade: string;
+        saldoAtual: number;
+        delta: number; // positivo = produzido (entrada), negativo = consumido em dindim (baixa)
+      }
+    >();
+
+    for (const item of computedRows) {
+      if (!item.row.receita_id || item.qtdReal <= 0) continue;
+      const rec = item.recipe;
+      if (!rec) continue;
+
+      // 1. Se esta linha for uma Receita Base (Geleia), soma +qtdReal no Estoque de Sub-receitas
+      if (rec.tipo === 'sub_receita') {
+        const atual = Number(estoqueCasaMap[rec.id]?.estoque_casa ?? 0);
+        const existing = map.get(rec.id);
+        if (existing) {
+          existing.delta = Math.round((existing.delta + item.qtdReal) * 10000) / 10000;
+        } else {
+          map.set(rec.id, {
+            sub_receita_id: rec.id,
+            nome: rec.nome,
+            unidade: rec.unidade_rendimento || 'g',
+            saldoAtual: atual,
+            delta: item.qtdReal,
+          });
+        }
+      }
+
+      // 2. Se esta linha for um Dindim que usa Sub-receitas (Geleia), desconta proporcionalmente
+      const subsUsadas = recipeSubReceitasMap[rec.id] ?? [];
+      if (subsUsadas.length > 0 && !item.row.usou_estoque_previo) {
+        const rendBase = Number(rec.rendimento) > 0 ? Number(rec.rendimento) : 1;
+        const fator = item.qtdReal / rendBase;
+        for (const sr of subsUsadas) {
+          const subRec = receitasMap.get(sr.sub_receita_id);
+          const descontar = Math.round(Number(sr.quantidade_usada) * fator * 10000) / 10000;
+          const atual = Number(estoqueCasaMap[sr.sub_receita_id]?.estoque_casa ?? 0);
+          const existing = map.get(sr.sub_receita_id);
+          if (existing) {
+            existing.delta = Math.round((existing.delta - descontar) * 10000) / 10000;
+          } else {
+            map.set(sr.sub_receita_id, {
+              sub_receita_id: sr.sub_receita_id,
+              nome: subRec?.nome ?? 'Sub-receita',
+              unidade: subRec?.unidade_rendimento || 'g',
+              saldoAtual: atual,
+              delta: -descontar,
+            });
+          }
+        }
+      }
+    }
+
+    return Array.from(map.values()).map((entry) => ({
+      ...entry,
+      saldoDepois: Math.round((entry.saldoAtual + entry.delta) * 10000) / 10000,
+    }));
+  }, [computedRows, estoqueCasaMap, recipeSubReceitasMap, receitasMap]);
 
   async function handleSave(event: React.FormEvent) {
     event.preventDefault();
@@ -1618,11 +1737,27 @@ export default function ProducaoPage() {
                         className="w-full px-3 py-2.5 rounded-xl border border-[#e2d6c8] bg-white focus:outline-none focus:border-brand text-sm font-bold text-[#2b1b17]"
                       >
                         <option value="">Selecione...</option>
-                        {receitas.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {r.nome}
-                          </option>
-                        ))}
+                        <optgroup label="Produtos Finais (Dindins)">
+                          {receitas
+                            .filter((r) => r.tipo !== 'sub_receita')
+                            .map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {r.nome}
+                              </option>
+                            ))}
+                        </optgroup>
+                        {receitas.some((r) => r.tipo === 'sub_receita') && (
+                          <optgroup label="Receitas Base (Geleias / Caldas -> Estoque de Sub-receitas)">
+                            {receitas
+                              .filter((r) => r.tipo === 'sub_receita')
+                              .map((r) => (
+                                <option key={r.id} value={r.id}>
+                                  [Base] {r.nome} ({formatNumber(r.rendimento)}{' '}
+                                  {r.unidade_rendimento})
+                                </option>
+                              ))}
+                          </optgroup>
+                        )}
                       </select>
                     </div>
 
@@ -1636,7 +1771,9 @@ export default function ProducaoPage() {
                         tabIndex={-1}
                         value={
                           item.rendimentoEsperado > 0
-                            ? `${formatNumber(item.rendimentoEsperado)} un`
+                            ? `${formatNumber(item.rendimentoEsperado)} ${
+                                item.recipe?.unidade_rendimento || 'un'
+                              }`
                             : '-'
                         }
                         className="w-full px-2.5 py-2.5 rounded-xl border border-[#ece3d9] bg-[#f3ede5] text-xs font-bold text-[#6e5a53] text-center cursor-default"
@@ -1900,6 +2037,58 @@ export default function ProducaoPage() {
               <Plus className="w-4 h-4" />
               <span>+ Adicionar Sabor ao Lote</span>
             </button>
+          )}
+
+          {/* Prévia de Movimentação no Estoque de Sub-receitas (Geleias / Caldas) */}
+          {!editing && consolidatedSubRecipeMovements.length > 0 && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-xs font-extrabold text-rose-900">
+                  <FlaskConical className="w-4 h-4 text-rose-600" />
+                  <span>
+                    Estoque de Sub-receitas (Geleias &amp; Caldas) — Atualização Automática
+                  </span>
+                </span>
+                <span className="text-[11px] text-rose-700 font-semibold">
+                  Baixa automática na geleia (sem baixar fruta in natura em dobro)
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+                {consolidatedSubRecipeMovements.map((mov) => {
+                  const isEntrada = mov.delta >= 0;
+                  return (
+                    <div
+                      key={mov.sub_receita_id}
+                      className="px-3 py-2 rounded-lg bg-white border border-rose-200 flex items-center justify-between gap-2 text-[11px]"
+                    >
+                      <span className="font-bold text-[#2b1b17] truncate">
+                        {mov.nome}
+                      </span>
+                      <span className="inline-flex items-center gap-1 shrink-0">
+                        <strong
+                          className={
+                            isEntrada ? 'text-emerald-700' : 'text-rose-700'
+                          }
+                        >
+                          {isEntrada ? '+' : '−'}
+                          {formatNumber(Math.abs(mov.delta), 1)}
+                        </strong>
+                        <ArrowRight className="w-3 h-3 text-[#9c867c]" />
+                        <strong
+                          className={
+                            mov.saldoDepois < 0
+                              ? 'text-red-700'
+                              : 'text-emerald-700'
+                          }
+                        >
+                          {formatNumber(mov.saldoDepois, 1)} {mov.unidade}
+                        </strong>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           )}
 
           {/* Prévia Consolidada da Baixa Automática de Estoque */}
