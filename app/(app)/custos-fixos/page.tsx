@@ -179,16 +179,20 @@ export default function CustosFixosPage() {
       0,
       parseFloat(salarioMensal.replace(',', '.')) || 0
     );
-    const rateioFixoUnidade = metaNum > 0 ? mensal / metaNum : 0;
+    const totalComProLabore = mensal + salarioNum;
+    const rateioContasUnidade = metaNum > 0 ? mensal / metaNum : 0;
     const proLaboreUnidade = metaNum > 0 ? salarioNum / metaNum : 0;
+    const rateioFixoUnidade = metaNum > 0 ? totalComProLabore / metaNum : 0;
 
     return {
       ativosCount: ativos.length,
       mensal,
       transporteMensal,
+      totalComProLabore,
       diario: mensal / 30,
       metaNum,
       salarioNum,
+      rateioContasUnidade,
       rateioFixoUnidade,
       proLaboreUnidade,
     };
@@ -680,22 +684,23 @@ export default function CustosFixosPage() {
           <div className="md:col-span-4 p-3.5 rounded-xl bg-emerald-50/75 border border-emerald-200 flex items-center justify-between gap-3">
             <div>
               <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800">
-                Rateio Fixo / Unidade
+                Rateio Fixo / Unidade (Total)
               </p>
               <p className="text-lg font-extrabold text-emerald-700 mt-0.5">
                 {formatUnitCost(totals.rateioFixoUnidade)}/un
               </p>
               <p className="text-[10px] text-emerald-900/75">
-                {formatCurrency(totals.mensal)} ÷ {formatNumber(totals.metaNum)}{' '}
-                un
+                ({formatCurrency(totals.mensal)} +{' '}
+                {formatCurrency(totals.salarioNum)}) ÷{' '}
+                {formatNumber(totals.metaNum)} un
               </p>
             </div>
-            <div className="text-right border-l border-emerald-200 pl-3">
-              <p className="text-[10px] font-bold uppercase text-[#6e5a53]">
-                Pró-labore/un
+            <div className="text-right border-l border-emerald-200 pl-3 space-y-0.5">
+              <p className="text-[10px] font-bold text-[#6e5a53]">
+                Contas: {formatUnitCost(totals.rateioContasUnidade)}
               </p>
-              <p className="text-sm font-extrabold text-[#2b1b17] mt-0.5">
-                {formatCurrency(totals.proLaboreUnidade)}
+              <p className="text-[10px] font-bold text-[#2b1b17]">
+                Pró-labore: {formatUnitCost(totals.proLaboreUnidade)}
               </p>
             </div>
           </div>

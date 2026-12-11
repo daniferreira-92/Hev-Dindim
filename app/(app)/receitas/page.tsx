@@ -133,6 +133,7 @@ export default function ReceitasPage() {
   const [globalConfig, setGlobalConfig] = useState<ConfiguracaoGlobal | null>(
     null
   );
+  const [totalCustosFixosAtivos, setTotalCustosFixosAtivos] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
   const [search, setSearch] = useState('');
@@ -152,7 +153,7 @@ export default function ReceitasPage() {
     async function fetchData() {
       try {
         const supabase = createClient();
-        const [receitasRes, insumosRes, ingRes, subRes, bizRes] =
+        const [receitasRes, insumosRes, ingRes, subRes, bizRes, custosFixosRes] =
           await Promise.all([
             supabase
               .from('vw_receitas_custos')
@@ -171,6 +172,10 @@ export default function ReceitasPage() {
               .select('*')
               .eq('id', 1)
               .maybeSingle(),
+            supabase
+              .from('custos_fixos')
+              .select('valor_mensal')
+              .eq('ativo', true),
           ]);
 
         if (receitasRes.error) throw receitasRes.error;
@@ -182,6 +187,11 @@ export default function ReceitasPage() {
           setReceitas((receitasRes.data as ReceitaComCusto[]) ?? []);
           setInsumos((insumosRes.data as Insumo[]) ?? []);
           setGlobalConfig((bizRes.data as ConfiguracaoGlobal | null) ?? null);
+          const somaFixos = (custosFixosRes.data ?? []).reduce(
+            (acc, row) => acc + Number((row as { valor_mensal: number }).valor_mensal ?? 0),
+            0
+          );
+          setTotalCustosFixosAtivos(somaFixos);
 
           const grouped: Record<string, ReceitaIngrediente[]> = {};
           for (const row of (ingRes.data as ReceitaIngrediente[]) ?? []) {
@@ -260,6 +270,19 @@ export default function ReceitasPage() {
     }
     return calculateGlobalCosts(DEFAULT_GLOBAL_CONFIG);
   }, [globalConfig]);
+
+  // Fórmula definitiva do Rateio Fixo Unitário:
+  // (Total Mensal Ativo em Custos Fixos + Salário Mensal Estipulado) / Produção Estimada Mensal
+  const salarioMensalAtivo = Number(
+    globalConfig?.salario_desejado ?? DEFAULT_GLOBAL_CONFIG.salario_desejado
+  );
+  const metaMensalAtiva = Number(
+    globalConfig?.meta_vendas_mensal ?? DEFAULT_GLOBAL_CONFIG.meta_vendas_mensal
+  );
+  const custoFixoUnitarioReal = useMemo(() => {
+    if (metaMensalAtiva <= 0) return 0;
+    return (totalCustosFixosAtivos + salarioMensalAtivo) / metaMensalAtiva;
+  }, [totalCustosFixosAtivos, salarioMensalAtivo, metaMensalAtiva]);
 
   const insumosMap = useMemo(() => {
     const map = new Map<string, Insumo>();
@@ -378,7 +401,7 @@ export default function ReceitasPage() {
       margemLucroDesejada: globalSummary.markupPadraoPercentual,
       requerFogo: form.requer_fogo,
       tempoFogoMinutos: tempoFogoMinutosNum,
-      custoFixoUnitarioGlobal: globalSummary.custoFixoUnitario,
+      custoFixoUnitarioGlobal: custoFixoUnitarioReal,
       custoGasPorLote: globalSummary.custoGasPorLote,
       custoGasPorMinuto: globalSummary.custoGasPorMinuto,
       custoMaoObraHora: globalSummary.valorHoraMaoObra,
@@ -400,6 +423,7 @@ export default function ReceitasPage() {
     form.custo_mao_obra_unidade,
     form.preco_venda_real,
     globalSummary,
+    custoFixoUnitarioReal,
   ]);
 
   function openNewModal(initialTipo: TipoReceita = 'produto_final') {
@@ -892,10 +916,14 @@ export default function ReceitasPage() {
               Base Técnica Petrolina-PE:
             </span>
             <span className="text-[#54413b]">
-              Rateio Água/Luz:{' '}
+              Rateio Fixo (Contas + Pró-labore):{' '}
               <strong className="text-[#2b1b17]">
-                {formatUnitCost(globalSummary.custoFixoUnitario)}/un
-              </strong>
+                {formatUnitCost(custoFixoUnitarioReal)}/un
+              </strong>{' '}
+              <span className="text-[10px] text-[#8c766d]">
+                ({formatCurrency(totalCustosFixosAtivos)} +{' '}
+                {formatCurrency(salarioMensalAtivo)} ÷ {metaMensalAtiva} un)
+              </span>
             </span>
             <span className="text-[#54413b]">
               Taxa Cartão:{' '}
@@ -1029,20 +1057,42 @@ export default function ReceitasPage() {
             const isSubReceita = receita.tipo === 'sub_receita';
             const ings = ingredientesByReceita[receita.id] ?? [];
             const subs = subReceitasByReceita[receita.id] ?? [];
-            const precoReal =
-              receita.preco_venda_real !== null &&
-              receita.preco_venda_real !== undefined &&
-              Number(receita.preco_venda_real) > 0
-                ? Number(receita.preco_venda_real)
-                : Number(receita.preco_sugerido_venda);
+            const rendRec = Math.max(0.0001, Number(receita.rendimento || 1));
+
+            // Rateio Fixo Unitário real: (Total Mensal Ativo + Salário) / Meta Mensal (0 em sub-receitas)
+            const custoFixoUnidadeCard = isSubReceita ? 0 : custoFixoUnitarioReal;
+            // Gás rigorosamente ZERO se Vai ao Fogo = Não
+            const custoGasLoteCard = receita.requer_fogo
+              ? Math.max(0, Number(receita.tempo_fogo_minutos ?? 0)) *
+                globalSummary.custoGasPorMinuto
+              : 0;
+            const custoGasUnidadeCard = custoGasLoteCard / rendRec;
+            const custoInsumosUnidadeCard = Number(
+              receita.custo_insumos_unidade ?? 0
+            );
+            const custoMaoObraUnidadeCard = Number(
+              receita.custo_mao_obra_unidade ?? 0
+            );
+            const custoTotalUnitarioCard =
+              custoInsumosUnidadeCard +
+              custoFixoUnidadeCard +
+              custoGasUnidadeCard +
+              custoMaoObraUnidadeCard;
+            const custoTotalLoteCard = custoTotalUnitarioCard * rendRec;
+            const precoSugeridoCard =
+              custoTotalUnitarioCard *
+              (1 + globalSummary.markupPadraoPercentual / 100);
+
             const isRealDefined =
               receita.preco_venda_real !== null &&
               receita.preco_venda_real !== undefined &&
               Number(receita.preco_venda_real) > 0;
+            const precoReal = isRealDefined
+              ? Number(receita.preco_venda_real)
+              : precoSugeridoCard;
             const receitaLiquidaCard =
               precoReal * (1 - globalSummary.taxaCartaoPercentual / 100);
-            const lucroReal =
-              receitaLiquidaCard - Number(receita.custo_total_unitario);
+            const lucroReal = receitaLiquidaCard - custoTotalUnitarioCard;
             const margemReal =
               receitaLiquidaCard > 0
                 ? (lucroReal / receitaLiquidaCard) * 100
@@ -1125,7 +1175,7 @@ export default function ReceitasPage() {
                             Custo por {receita.unidade_rendimento}
                           </p>
                           <p className="text-xl font-extrabold text-rose-900 mt-0.5">
-                            {formatUnitCost(receita.custo_total_unitario)}
+                            {formatUnitCost(custoTotalUnitarioCard)}
                             <span className="text-xs font-semibold text-rose-600 ml-1">
                               /{receita.unidade_rendimento}
                             </span>
@@ -1136,7 +1186,7 @@ export default function ReceitasPage() {
                             Custo Total da Base
                           </p>
                           <p className="text-xl font-extrabold text-[#2b1b17] mt-0.5">
-                            {formatCurrency(receita.custo_total)}
+                            {formatCurrency(custoTotalLoteCard)}
                           </p>
                         </div>
                       </div>
@@ -1206,13 +1256,13 @@ export default function ReceitasPage() {
                         <span>
                           Custo Total Unitário:{' '}
                           <strong className="text-[#2b1b17]">
-                            {formatCurrency(receita.custo_total_unitario)}
+                            {formatCurrency(custoTotalUnitarioCard)}
                           </strong>
                         </span>
                         <span>
                           Sugerido:{' '}
                           <strong className="text-[#54413b]">
-                            {formatCurrency(receita.preco_sugerido_venda)}
+                            {formatCurrency(precoSugeridoCard)}
                           </strong>
                         </span>
                       </div>
@@ -1228,7 +1278,7 @@ export default function ReceitasPage() {
                       <p className="text-xs font-extrabold text-[#2b1b17] mt-0.5">
                         {isSubReceita
                           ? formatCurrency(receita.custo_insumos_total)
-                          : formatCurrency(receita.custo_insumos_unidade)}
+                          : formatCurrency(custoInsumosUnidadeCard)}
                       </p>
                     </div>
                     <div className="p-2 rounded-xl bg-[#faf6f1] border border-[#efe5da]">
@@ -1237,13 +1287,9 @@ export default function ReceitasPage() {
                       </p>
                       <p className="text-xs font-extrabold text-[#2b1b17] mt-0.5">
                         {isSubReceita
-                          ? formatCurrency(
-                              Number(receita.custo_gas_unidade || 0) *
-                                Number(receita.rendimento || 0)
-                            )
+                          ? formatCurrency(custoGasLoteCard)
                           : formatCurrency(
-                              Number(receita.custo_fixo_unidade) +
-                                Number(receita.custo_gas_unidade || 0)
+                              custoFixoUnidadeCard + custoGasUnidadeCard
                             )}
                       </p>
                     </div>
@@ -1253,11 +1299,8 @@ export default function ReceitasPage() {
                       </p>
                       <p className="text-xs font-extrabold text-[#2b1b17] mt-0.5">
                         {isSubReceita
-                          ? formatCurrency(
-                              Number(receita.custo_mao_obra_unidade || 0) *
-                                Number(receita.rendimento || 0)
-                            )
-                          : formatCurrency(receita.custo_mao_obra_unidade)}
+                          ? formatCurrency(custoMaoObraUnidadeCard * rendRec)
+                          : formatCurrency(custoMaoObraUnidadeCard)}
                       </p>
                     </div>
                   </div>
@@ -2104,12 +2147,16 @@ export default function ReceitasPage() {
               <div className="p-3 rounded-xl bg-white border border-[#eae0d5]">
                 <p className="text-[10px] font-bold uppercase text-sky-700 flex items-center gap-1">
                   <Droplets className="w-3.5 h-3.5" />
-                  Água/Luz + Gás
+                  Fixo + Gás
                 </p>
                 <p className="text-sm font-extrabold text-[#2b1b17] mt-1">
                   {formatUnitCost(
                     livePricing.custoFixoUnidade + livePricing.custoGasUnidade
                   )}
+                </p>
+                <p className="text-[10px] text-[#8c766d] mt-0.5">
+                  Fixo {formatUnitCost(livePricing.custoFixoUnidade)} • Gás{' '}
+                  {formatUnitCost(livePricing.custoGasUnidade)}
                 </p>
               </div>
 

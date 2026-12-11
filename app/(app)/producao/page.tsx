@@ -162,6 +162,7 @@ export default function ProducaoPage() {
   const [globalConfig, setGlobalConfig] = useState<GlobalCostInputs>(
     DEFAULT_GLOBAL_CONFIG
   );
+  const [totalCustosFixosAtivos, setTotalCustosFixosAtivos] = useState<number>(0);
 
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -228,27 +229,39 @@ export default function ProducaoPage() {
           .order('data_producao', { ascending: false })
           .order('created_at', { ascending: false });
 
-        const [lotesRes, receitasRes, ingRes, subRes, estoqueRes, globalRes, insRes] =
-          await Promise.all([
-            lotesQuery,
-            supabase
-              .from('vw_receitas_custos')
-              .select('*')
-              .order('nome', { ascending: true }),
-            supabase
-              .from('receita_ingredientes')
-              .select(
-                'receita_id, insumo_id, quantidade_usada, insumos(id, nome, unidade, custo_unitario, estoque_atual, conteudo_embalagem)'
-              ),
-            supabase.from('receita_subreceitas').select('*'),
-            supabase.from('vw_estoque_casa').select('*'),
-            supabase
-              .from('configuracoes_globais')
-              .select('*')
-              .eq('id', 1)
-              .maybeSingle(),
-            supabase.from('insumos').select('nome, unidade, custo_unitario'),
-          ]);
+        const [
+          lotesRes,
+          receitasRes,
+          ingRes,
+          subRes,
+          estoqueRes,
+          globalRes,
+          insRes,
+          custosFixosRes,
+        ] = await Promise.all([
+          lotesQuery,
+          supabase
+            .from('vw_receitas_custos')
+            .select('*')
+            .order('nome', { ascending: true }),
+          supabase
+            .from('receita_ingredientes')
+            .select(
+              'receita_id, insumo_id, quantidade_usada, insumos(id, nome, unidade, custo_unitario, estoque_atual, conteudo_embalagem)'
+            ),
+          supabase.from('receita_subreceitas').select('*'),
+          supabase.from('vw_estoque_casa').select('*'),
+          supabase
+            .from('configuracoes_globais')
+            .select('*')
+            .eq('id', 1)
+            .maybeSingle(),
+          supabase.from('insumos').select('nome, unidade, custo_unitario'),
+          supabase
+            .from('custos_fixos')
+            .select('valor_mensal')
+            .eq('ativo', true),
+        ]);
 
         if (lotesRes.error) throw lotesRes.error;
         if (receitasRes.error) throw receitasRes.error;
@@ -262,6 +275,13 @@ export default function ProducaoPage() {
 
           setLotes(loadedLotes);
           setReceitas(loadedReceitas);
+          setTotalCustosFixosAtivos(
+            (custosFixosRes.data ?? []).reduce(
+              (acc, row) =>
+                acc + Number((row as { valor_mensal: number }).valor_mensal ?? 0),
+              0
+            )
+          );
 
           const activeGlobal: GlobalCostInputs = loadedGlobal
             ? {
@@ -431,6 +451,14 @@ export default function ProducaoPage() {
     () => calculateGlobalCosts(globalConfig),
     [globalConfig]
   );
+
+  // Rateio Fixo Unitário Real = (Total Mensal Ativo em custos_fixos + Salário Mensal Estipulado) / Meta Mensal
+  const custoFixoUnitarioReal = useMemo(() => {
+    const meta = Math.max(0, Number(globalConfig.meta_vendas_mensal) || 0);
+    const salario = Math.max(0, Number(globalConfig.salario_desejado) || 0);
+    if (meta <= 0) return 0;
+    return (totalCustosFixosAtivos + salario) / meta;
+  }, [totalCustosFixosAtivos, globalConfig.meta_vendas_mensal, globalConfig.salario_desejado]);
 
   function buildRowForRecipe(
     recipe: ReceitaComCusto | undefined,
@@ -626,7 +654,7 @@ export default function ProducaoPage() {
         : fallbackPackagingUnit;
       const precoVendaRealUnitario = isSub ? 0 : parseNum(row.preco_venda);
       const maoDeObraUn = Number(recipe?.custo_mao_obra_unidade ?? 0);
-      const custoFixoUnidadeRow = isSub ? 0 : globalSummary.custoFixoUnitario;
+      const custoFixoUnidadeRow = isSub ? 0 : custoFixoUnitarioReal;
       const custoGasLoteRow = recipe?.requer_fogo
         ? recipe.tempo_fogo_minutos !== undefined
           ? Math.max(0, Number(recipe.tempo_fogo_minutos) || 0) *
@@ -684,7 +712,7 @@ export default function ProducaoPage() {
     recipeCostsMap,
     fallbackPackagingUnit,
     editing,
-    globalSummary.custoFixoUnitario,
+    custoFixoUnitarioReal,
     globalSummary.custoGasPorLote,
     globalSummary.custoGasPorMinuto,
   ]);
@@ -918,7 +946,10 @@ export default function ProducaoPage() {
         custo_embalagem_unidade:
           Math.round(item.custoEmbalagemUnidade * 10000) / 10000,
         custo_fixo_unitario_lote:
-          Math.round(globalSummary.custoFixoUnitario * 10000) / 10000,
+          Math.round(
+            (item.recipe?.tipo === 'sub_receita' ? 0 : custoFixoUnitarioReal) *
+              10000
+          ) / 10000,
         custo_gas_unitario_lote:
           Math.round(item.calc.custoGasUnitario * 10000) / 10000,
         custo_mao_obra_unitario_lote:
@@ -1264,7 +1295,7 @@ export default function ProducaoPage() {
           >
             <Sliders className="w-4 h-4 text-brand" />
             <span>
-              Rateio Fixo ({formatUnitCost(globalSummary.custoFixoUnitario)}/un)
+              Rateio Fixo ({formatUnitCost(custoFixoUnitarioReal)}/un)
             </span>
           </Link>
 
