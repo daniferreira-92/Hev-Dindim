@@ -310,7 +310,8 @@ export interface RecipePricingInputs {
   somaEmbalagens?: number;
   isSubReceita?: boolean;
   rendimento: number;
-  tempoPreparoHoras: number;
+  tempoPreparoMinutos?: number;
+  tempoPreparoHoras?: number;
   margemLucroDesejada: number;
   requerFogo?: boolean;
   tempoFogoMinutos?: number;
@@ -421,7 +422,11 @@ export function calculateRecipePricing(
     ? 0
     : Math.max(0, Number(input.somaEmbalagens) || 0);
   const rendimento = Math.max(0, Number(input.rendimento) || 0);
-  const tempoHoras = Math.max(0, Number(input.tempoPreparoHoras) || 0);
+  const tempoMinutos =
+    input.tempoPreparoMinutos !== undefined
+      ? Math.max(0, Math.round(Number(input.tempoPreparoMinutos) || 0))
+      : Math.max(0, Number(input.tempoPreparoHoras) || 0) * 60;
+  const tempoHoras = tempoMinutos / 60;
   const margemDesejada = Math.max(0, Number(input.margemLucroDesejada) || 0);
   const custoMaoObraHora = Math.max(0, Number(input.custoMaoObraHora) || 0);
   const taxaCartaoPct = input.isSubReceita
@@ -469,7 +474,7 @@ export function calculateRecipePricing(
     : 0;
   const custoGasUnidade = rendimento > 0 ? custoGasTotal / rendimento : 0;
 
-  // 3. Mão de Obra Unitária = (valor_hora_mao_obra * tempo_preparo_horas) / rendimento
+  // 3. Mão de Obra Unitária = ((valor_hora_mao_obra / 60) * tempo_preparo_minutos) / rendimento
   const hasManualLabor =
     input.custoMaoObraUnidadeManual !== undefined &&
     input.custoMaoObraUnidadeManual !== null &&
@@ -478,7 +483,7 @@ export function calculateRecipePricing(
   const custoMaoObraUnidade = hasManualLabor
     ? Number(input.custoMaoObraUnidadeManual)
     : rendimento > 0
-    ? (tempoHoras * custoMaoObraHora) / rendimento
+    ? ((custoMaoObraHora / 60) * tempoMinutos) / rendimento
     : 0;
   const custoMaoObraTotal = custoMaoObraUnidade * rendimento;
 
@@ -557,15 +562,30 @@ export function calculateRecipePricing(
   };
 }
 
-export function formatHoursToLabel(hours: number | null | undefined): string {
-  const h = Number(hours ?? 0);
-  if (!Number.isFinite(h) || h <= 0) return '0 min';
-  const totalMin = Math.round(h * 60);
+export function formatMinutesToLabel(
+  minutes: number | null | undefined
+): string {
+  const totalMin = Math.max(0, Math.round(Number(minutes ?? 0) || 0));
+  if (totalMin <= 0) return '0 min';
   const wholeHours = Math.floor(totalMin / 60);
   const remMin = totalMin % 60;
   if (wholeHours === 0) return `${remMin} min`;
   if (remMin === 0) return `${wholeHours}h`;
   return `${wholeHours}h ${remMin}min`;
+}
+
+export function formatMinutesEquivalent(
+  minutes: number | null | undefined
+): string {
+  const totalMin = Math.max(0, Math.round(Number(minutes ?? 0) || 0));
+  if (totalMin <= 0) return 'Equivale a 0 min';
+  return `Equivale a ${formatMinutesToLabel(totalMin)}`;
+}
+
+export function formatHoursToLabel(hours: number | null | undefined): string {
+  const h = Number(hours ?? 0);
+  if (!Number.isFinite(h) || h <= 0) return '0 min';
+  return formatMinutesToLabel(Math.round(h * 60));
 }
 
 // ============================================================================

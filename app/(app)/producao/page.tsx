@@ -203,7 +203,7 @@ export default function ProducaoPage() {
         let lotesQuery = supabase
           .from('producao')
           .select(
-            '*, receitas(id, nome, tipo, unidade_rendimento, requer_fogo, tempo_fogo_minutos, tempo_preparo_horas)'
+            '*, receitas(id, nome, tipo, unidade_rendimento, requer_fogo, tempo_fogo_minutos, tempo_preparo_minutos, tempo_preparo_horas)'
           );
 
         if (exactDate) {
@@ -923,9 +923,12 @@ export default function ProducaoPage() {
           Math.round(item.calc.custoGasUnitario * 10000) / 10000,
         custo_mao_obra_unitario_lote:
           Math.round(item.maoDeObraUn * 10000) / 10000,
-        tempo_preparo_horas_lote: Number(
-          item.recipe?.tempo_preparo_horas ?? 1
-        ),
+        tempo_preparo_horas_lote:
+          item.recipe?.tempo_preparo_minutos !== undefined &&
+          item.recipe?.tempo_preparo_minutos !== null
+            ? Math.round((Number(item.recipe.tempo_preparo_minutos) / 60) * 10000) /
+              10000
+            : Number(item.recipe?.tempo_preparo_horas ?? 1),
         preco_sugerido_unitario:
           Math.round(Number(item.recipe?.preco_sugerido_venda ?? 0) * 100) /
           100,

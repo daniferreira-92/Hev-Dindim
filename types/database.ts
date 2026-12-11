@@ -61,6 +61,7 @@ export interface Receita {
   unidade_rendimento: string;
   requer_fogo: boolean;
   tempo_fogo_minutos?: number;
+  tempo_preparo_minutos?: number;
   tempo_preparo_horas: number;
   margem_lucro_desejada: number;
   preco_venda_real: number | null;
@@ -156,6 +157,7 @@ export interface Producao {
     | 'unidade_rendimento'
     | 'requer_fogo'
     | 'tempo_fogo_minutos'
+    | 'tempo_preparo_minutos'
     | 'tempo_preparo_horas'
   > | null;
 }

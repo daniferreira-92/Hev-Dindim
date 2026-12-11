@@ -45,7 +45,8 @@ import {
   calculateGlobalCosts,
   calculateRecipePricing,
   DEFAULT_GLOBAL_CONFIG,
-  formatHoursToLabel,
+  formatMinutesEquivalent,
+  formatMinutesToLabel,
   isPackagingInsumo,
 } from '@/utils/pricing';
 import { Modal } from '@/components/Modal';
@@ -68,11 +69,11 @@ const CATEGORIAS_RECEITA = [
 const UNIDADES_SUB_RECEITA = ['g', 'ml', 'kg', 'l'] as const;
 
 const TEMPO_PRESETS = [
-  { label: '30 min', hours: '0.5' },
-  { label: '45 min', hours: '0.75' },
-  { label: '1h', hours: '1' },
-  { label: '1h30', hours: '1.5' },
-  { label: '2h', hours: '2' },
+  { label: '15 min', minutes: '15' },
+  { label: '30 min', minutes: '30' },
+  { label: '45 min', minutes: '45' },
+  { label: '60 min', minutes: '60' },
+  { label: '90 min', minutes: '90' },
 ];
 
 interface IngredienteDraft {
@@ -90,7 +91,7 @@ interface ReceitaFormState {
   unidade_rendimento: string;
   requer_fogo: boolean;
   tempo_fogo_minutos: string;
-  tempo_preparo_horas: string;
+  tempo_preparo_minutos: string;
   custo_mao_obra_unidade: string;
   margem_lucro_desejada: string;
   preco_venda_real: string;
@@ -108,7 +109,7 @@ const emptyForm: ReceitaFormState = {
   unidade_rendimento: 'un',
   requer_fogo: false,
   tempo_fogo_minutos: '0',
-  tempo_preparo_horas: '1',
+  tempo_preparo_minutos: '60',
   custo_mao_obra_unidade: '',
   margem_lucro_desejada: String(DEFAULT_SUGGESTED_MARKUP_PCT),
   preco_venda_real: '',
@@ -341,13 +342,23 @@ export default function ReceitasPage() {
     };
   }, [form.ingredientes, insumosMap, receitasMap, rendimentoNum, isFormSubReceita]);
 
+  const tempoPreparoMinutosNum = Math.max(
+    0,
+    Math.round(parseNum(form.tempo_preparo_minutos))
+  );
+  const tempoFogoMinutosNum = Math.max(
+    0,
+    Math.round(parseNum(form.tempo_fogo_minutos))
+  );
+
+  // Fórmula Mão de Obra: ((Valor da Hora / 60) * Tempo Total de Preparo em min) / rendimento
   const laborFromTimeEstimate = useMemo(() => {
     if (rendimentoNum <= 0) return 0;
     return (
-      (parseNum(form.tempo_preparo_horas) * globalSummary.valorHoraMaoObra) /
+      ((globalSummary.valorHoraMaoObra / 60) * tempoPreparoMinutosNum) /
       rendimentoNum
     );
-  }, [form.tempo_preparo_horas, globalSummary.valorHoraMaoObra, rendimentoNum]);
+  }, [tempoPreparoMinutosNum, globalSummary.valorHoraMaoObra, rendimentoNum]);
 
   const livePricing = useMemo(() => {
     const manualLaborTrim = form.custo_mao_obra_unidade.trim();
@@ -363,10 +374,10 @@ export default function ReceitasPage() {
       somaEmbalagens,
       isSubReceita: isFormSubReceita,
       rendimento: rendimentoNum,
-      tempoPreparoHoras: parseNum(form.tempo_preparo_horas),
+      tempoPreparoMinutos: tempoPreparoMinutosNum,
       margemLucroDesejada: globalSummary.markupPadraoPercentual,
       requerFogo: form.requer_fogo,
-      tempoFogoMinutos: parseNum(form.tempo_fogo_minutos),
+      tempoFogoMinutos: tempoFogoMinutosNum,
       custoFixoUnitarioGlobal: globalSummary.custoFixoUnitario,
       custoGasPorLote: globalSummary.custoGasPorLote,
       custoGasPorMinuto: globalSummary.custoGasPorMinuto,
@@ -383,9 +394,9 @@ export default function ReceitasPage() {
     somaEmbalagens,
     isFormSubReceita,
     rendimentoNum,
-    form.tempo_preparo_horas,
+    tempoPreparoMinutosNum,
     form.requer_fogo,
-    form.tempo_fogo_minutos,
+    tempoFogoMinutosNum,
     form.custo_mao_obra_unidade,
     form.preco_venda_real,
     globalSummary,
@@ -402,7 +413,7 @@ export default function ReceitasPage() {
       unidade_rendimento: isSub ? 'g' : 'un',
       requer_fogo: isSub,
       tempo_fogo_minutos: isSub ? '15' : '0',
-      tempo_preparo_horas: isSub ? '0.5' : '1',
+      tempo_preparo_minutos: isSub ? '30' : '60',
       margem_lucro_desejada: isSub
         ? '0'
         : String(DEFAULT_SUGGESTED_MARKUP_PCT),
@@ -490,8 +501,13 @@ export default function ReceitasPage() {
       unidade_rendimento:
         receita.unidade_rendimento ?? (tipoRec === 'sub_receita' ? 'g' : 'un'),
       requer_fogo: Boolean(receita.requer_fogo),
-      tempo_fogo_minutos: String(receita.tempo_fogo_minutos ?? 0),
-      tempo_preparo_horas: String(receita.tempo_preparo_horas ?? 1),
+      tempo_fogo_minutos: String(Math.round(Number(receita.tempo_fogo_minutos ?? 0))),
+      tempo_preparo_minutos: String(
+        receita.tempo_preparo_minutos !== undefined &&
+          receita.tempo_preparo_minutos !== null
+          ? Math.round(Number(receita.tempo_preparo_minutos))
+          : Math.round(Number(receita.tempo_preparo_horas ?? 1) * 60)
+      ),
       custo_mao_obra_unidade:
         tipoRec === 'produto_final' && manualLabor > 0
           ? manualLabor.toFixed(2)
@@ -594,7 +610,9 @@ export default function ReceitasPage() {
     setFeedback(null);
 
     const rendimento = parseNum(form.rendimento);
-    const tempoHoras = parseNum(form.tempo_preparo_horas);
+    const tempoMinutos = Math.round(parseNum(form.tempo_preparo_minutos));
+    const tempoHoras = Math.round((tempoMinutos / 60) * 10000) / 10000;
+    const tempoFogoMinutos = Math.round(parseNum(form.tempo_fogo_minutos));
     const margem = parseNum(form.margem_lucro_desejada);
     const laborManual =
       form.custo_mao_obra_unidade.trim() !== ''
@@ -675,9 +693,10 @@ export default function ReceitasPage() {
           (form.tipo === 'sub_receita' ? 'g' : 'un'),
         requer_fogo: form.requer_fogo,
         tempo_fogo_minutos: form.requer_fogo
-          ? Math.max(0, parseNum(form.tempo_fogo_minutos))
+          ? Math.max(0, tempoFogoMinutos)
           : 0,
-        tempo_preparo_horas: tempoHoras,
+        tempo_preparo_minutos: Math.max(0, tempoMinutos),
+        tempo_preparo_horas: Math.max(0, tempoHoras),
         custo_mao_obra_unidade: form.tipo === 'sub_receita' ? 0 : laborManual,
         margem_lucro_desejada: form.tipo === 'sub_receita' ? 0 : margem,
         preco_venda_real: form.tipo === 'sub_receita' ? null : precoReal,
@@ -756,13 +775,14 @@ export default function ReceitasPage() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erro ao salvar receita.';
       if (
+        msg.toLowerCase().includes('tempo_preparo_minutos') ||
         msg.toLowerCase().includes('tempo_fogo_minutos') ||
         msg.toLowerCase().includes('custo_gas_por_minuto')
       ) {
         setFeedback({
           type: 'error',
           message:
-            'Execute o script SQL 015 (colunas tempo_fogo_minutos e custo_gas_por_minuto) no SQL Editor do Supabase e tente salvar novamente.',
+            'Execute os scripts SQL 015/017 (tempo_preparo_minutos, tempo_fogo_minutos e custo_gas_por_minuto) no SQL Editor do Supabase e tente salvar novamente.',
         });
       } else if (
         msg.toLowerCase().includes('preco_venda_real') ||
@@ -1055,7 +1075,10 @@ export default function ReceitasPage() {
                         )}
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#f5efe8] text-[#5c4942]">
                           <Clock className="w-3 h-3" />
-                          {formatHoursToLabel(receita.tempo_preparo_horas)}
+                          {formatMinutesToLabel(
+                            receita.tempo_preparo_minutos ??
+                              Math.round(Number(receita.tempo_preparo_horas ?? 0) * 60)
+                          )}
                         </span>
                         {receita.requer_fogo && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-orange-50 text-orange-700 border border-orange-200">
@@ -1439,42 +1462,45 @@ export default function ReceitasPage() {
 
             <div>
               <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-                Tempo Preparo (h)
+                Tempo de Preparo (min)
               </label>
-              <input
-                type="number"
-                step="0.05"
-                min="0"
-                value={form.tempo_preparo_horas}
-                onChange={(e) =>
-                  setForm({ ...form, tempo_preparo_horas: e.target.value })
-                }
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm"
-              />
-              <p className="text-[11px] text-[#8c766d] mt-1">
-                {formatHoursToLabel(parseNum(form.tempo_preparo_horas))}
+              <div className="relative">
+                <input
+                  type="number"
+                  step="1"
+                  min="0"
+                  value={form.tempo_preparo_minutos}
+                  onChange={(e) =>
+                    setForm({ ...form, tempo_preparo_minutos: e.target.value })
+                  }
+                  placeholder="Ex: 60"
+                  className="w-full pl-3.5 pr-11 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm font-bold"
+                />
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[#8c766d]">
+                  min
+                </span>
+              </div>
+              <p className="text-[11px] font-semibold text-[#8c766d] mt-1">
+                {formatMinutesEquivalent(tempoPreparoMinutosNum)}
               </p>
             </div>
           </div>
 
-          {/* Atalhos de tempo + Toggle Vai ao Fogo (mantidos na mesma posição) */}
+          {/* Atalhos de tempo (minutos) + Toggle Vai ao Fogo */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] font-bold text-[#8c766d] mr-1">
-                Tempo:
+                Tempo (min):
               </span>
               {TEMPO_PRESETS.map((preset) => {
                 const active =
-                  Math.abs(
-                    parseNum(form.tempo_preparo_horas) -
-                      parseFloat(preset.hours)
-                  ) < 0.01;
+                  tempoPreparoMinutosNum === parseInt(preset.minutes, 10);
                 return (
                   <button
-                    key={preset.label}
+                    key={preset.minutes}
                     type="button"
                     onClick={() =>
-                      setForm({ ...form, tempo_preparo_horas: preset.hours })
+                      setForm({ ...form, tempo_preparo_minutos: preset.minutes })
                     }
                     className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                       active
@@ -1535,9 +1561,9 @@ export default function ReceitasPage() {
                     Tempo no Fogo (min)
                   </label>
                   <p className="text-[11px] text-orange-800/90 mt-0.5">
-                    Independente do Tempo de Preparo geral •{' '}
+                    {formatMinutesEquivalent(tempoFogoMinutosNum)} •{' '}
                     <strong>
-                      {formatNumber(parseNum(form.tempo_fogo_minutos))} min ×{' '}
+                      {formatNumber(tempoFogoMinutosNum)} min ×{' '}
                       {formatUnitCost(globalSummary.custoGasPorMinuto)}/min ={' '}
                       {formatCurrency(livePricing.custoGasTotal)}
                     </strong>{' '}
