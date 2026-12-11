@@ -89,6 +89,7 @@ interface ReceitaFormState {
   rendimento: string;
   unidade_rendimento: string;
   requer_fogo: boolean;
+  tempo_fogo_minutos: string;
   tempo_preparo_horas: string;
   custo_mao_obra_unidade: string;
   margem_lucro_desejada: string;
@@ -106,6 +107,7 @@ const emptyForm: ReceitaFormState = {
   rendimento: '12',
   unidade_rendimento: 'un',
   requer_fogo: false,
+  tempo_fogo_minutos: '0',
   tempo_preparo_horas: '1',
   custo_mao_obra_unidade: '',
   margem_lucro_desejada: String(DEFAULT_SUGGESTED_MARKUP_PCT),
@@ -233,6 +235,7 @@ export default function ReceitasPage() {
         meta_vendas_mensal: Number(globalConfig.meta_vendas_mensal),
         valor_botijao_gas: Number(globalConfig.valor_botijao_gas),
         custo_gas_por_lote: Number(globalConfig.custo_gas_por_lote),
+        custo_gas_por_minuto: Number(globalConfig.custo_gas_por_minuto ?? 0.03),
         salario_desejado: Number(globalConfig.salario_desejado),
         dias_trabalhados: Number(globalConfig.dias_trabalhados),
         horas_trabalhadas_dia: Number(globalConfig.horas_trabalhadas_dia),
@@ -360,8 +363,10 @@ export default function ReceitasPage() {
       tempoPreparoHoras: parseNum(form.tempo_preparo_horas),
       margemLucroDesejada: globalSummary.markupPadraoPercentual,
       requerFogo: form.requer_fogo,
+      tempoFogoMinutos: parseNum(form.tempo_fogo_minutos),
       custoFixoUnitarioGlobal: globalSummary.custoFixoUnitario,
       custoGasPorLote: globalSummary.custoGasPorLote,
+      custoGasPorMinuto: globalSummary.custoGasPorMinuto,
       custoMaoObraHora: globalSummary.valorHoraMaoObra,
       custoMaoObraUnidadeManual: isFormSubReceita ? null : manualLabor,
       precoVendaReal: isFormSubReceita ? null : realPrice,
@@ -377,6 +382,7 @@ export default function ReceitasPage() {
     rendimentoNum,
     form.tempo_preparo_horas,
     form.requer_fogo,
+    form.tempo_fogo_minutos,
     form.custo_mao_obra_unidade,
     form.preco_venda_real,
     globalSummary,
@@ -392,6 +398,7 @@ export default function ReceitasPage() {
       rendimento: isSub ? '500' : '12',
       unidade_rendimento: isSub ? 'g' : 'un',
       requer_fogo: isSub,
+      tempo_fogo_minutos: isSub ? '15' : '0',
       tempo_preparo_horas: isSub ? '0.5' : '1',
       margem_lucro_desejada: isSub
         ? '0'
@@ -428,6 +435,10 @@ export default function ReceitasPage() {
             ? 'Gourmet'
             : prev.categoria,
         requer_fogo: !editing && isSub ? true : prev.requer_fogo,
+        tempo_fogo_minutos:
+          !editing && isSub && parseNum(prev.tempo_fogo_minutos) <= 0
+            ? '15'
+            : prev.tempo_fogo_minutos,
         ingredientes: isSub
           ? prev.ingredientes.filter((row) => row.origem === 'insumo')
           : prev.ingredientes,
@@ -476,6 +487,7 @@ export default function ReceitasPage() {
       unidade_rendimento:
         receita.unidade_rendimento ?? (tipoRec === 'sub_receita' ? 'g' : 'un'),
       requer_fogo: Boolean(receita.requer_fogo),
+      tempo_fogo_minutos: String(receita.tempo_fogo_minutos ?? 0),
       tempo_preparo_horas: String(receita.tempo_preparo_horas ?? 1),
       custo_mao_obra_unidade:
         tipoRec === 'produto_final' && manualLabor > 0
@@ -659,6 +671,9 @@ export default function ReceitasPage() {
           form.unidade_rendimento.trim() ||
           (form.tipo === 'sub_receita' ? 'g' : 'un'),
         requer_fogo: form.requer_fogo,
+        tempo_fogo_minutos: form.requer_fogo
+          ? Math.max(0, parseNum(form.tempo_fogo_minutos))
+          : 0,
         tempo_preparo_horas: tempoHoras,
         custo_mao_obra_unidade: form.tipo === 'sub_receita' ? 0 : laborManual,
         margem_lucro_desejada: form.tipo === 'sub_receita' ? 0 : margem,
@@ -738,6 +753,15 @@ export default function ReceitasPage() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erro ao salvar receita.';
       if (
+        msg.toLowerCase().includes('tempo_fogo_minutos') ||
+        msg.toLowerCase().includes('custo_gas_por_minuto')
+      ) {
+        setFeedback({
+          type: 'error',
+          message:
+            'Execute o script SQL 015 (colunas tempo_fogo_minutos e custo_gas_por_minuto) no SQL Editor do Supabase e tente salvar novamente.',
+        });
+      } else if (
         msg.toLowerCase().includes('preco_venda_real') ||
         msg.toLowerCase().includes('custo_mao_obra_unidade')
       ) {
@@ -866,6 +890,12 @@ export default function ReceitasPage() {
               Lucro Mín.:{' '}
               <strong className="text-emerald-700">
                 {formatPercent(globalSummary.lucroMinimoPercentual)}
+              </strong>
+            </span>
+            <span className="text-[#54413b]">
+              Gás:{' '}
+              <strong className="text-orange-700">
+                {formatUnitCost(globalSummary.custoGasPorMinuto)}/min
               </strong>
             </span>
             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-brand-soft text-brand font-bold">
@@ -1028,6 +1058,11 @@ export default function ReceitasPage() {
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-orange-50 text-orange-700 border border-orange-200">
                             <Flame className="w-3 h-3" />
                             Gás
+                            {Number(receita.tempo_fogo_minutos ?? 0) > 0
+                              ? ` • ${formatNumber(
+                                  receita.tempo_fogo_minutos ?? 0
+                                )} min`
+                              : ''}
                           </span>
                         )}
                       </div>
@@ -1453,7 +1488,17 @@ export default function ReceitasPage() {
             <button
               type="button"
               onClick={() =>
-                setForm((prev) => ({ ...prev, requer_fogo: !prev.requer_fogo }))
+                setForm((prev) => {
+                  const nextFogo = !prev.requer_fogo;
+                  return {
+                    ...prev,
+                    requer_fogo: nextFogo,
+                    tempo_fogo_minutos:
+                      nextFogo && parseNum(prev.tempo_fogo_minutos) <= 0
+                        ? '15'
+                        : prev.tempo_fogo_minutos,
+                  };
+                })
               }
               className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer shrink-0 ${
                 form.requer_fogo
@@ -1464,13 +1509,59 @@ export default function ReceitasPage() {
               <Flame className="w-4 h-4" />
               <span>
                 {form.requer_fogo
-                  ? `Vai ao fogo (+${formatCurrency(
-                      globalSummary.custoGasPorLote
+                  ? `Vai ao Fogo? Sim (+${formatCurrency(
+                      livePricing.custoGasTotal
                     )} / lote)`
-                  : 'Não vai ao fogo'}
+                  : 'Vai ao Fogo? Não'}
               </span>
             </button>
           </div>
+
+          {/* Campo condicional independente: Tempo no Fogo (min) */}
+          {form.requer_fogo && (
+            <div className="rounded-xl border border-orange-200 bg-orange-50/75 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3 flex-1">
+                <div className="p-2 rounded-lg bg-orange-100 text-orange-700 shrink-0">
+                  <Flame className="w-4 h-4" />
+                </div>
+                <div className="flex-1">
+                  <label
+                    htmlFor="tempo-fogo-minutos"
+                    className="block text-xs font-extrabold text-orange-950"
+                  >
+                    Tempo no Fogo (min)
+                  </label>
+                  <p className="text-[11px] text-orange-800/90 mt-0.5">
+                    Independente do Tempo de Preparo geral •{' '}
+                    <strong>
+                      {formatNumber(parseNum(form.tempo_fogo_minutos))} min ×{' '}
+                      {formatUnitCost(globalSummary.custoGasPorMinuto)}/min ={' '}
+                      {formatCurrency(livePricing.custoGasTotal)}
+                    </strong>{' '}
+                    no lote
+                  </p>
+                </div>
+              </div>
+
+              <div className="relative w-full sm:w-36 shrink-0">
+                <input
+                  id="tempo-fogo-minutos"
+                  type="number"
+                  step="1"
+                  min="0"
+                  value={form.tempo_fogo_minutos}
+                  onChange={(e) =>
+                    setForm({ ...form, tempo_fogo_minutos: e.target.value })
+                  }
+                  placeholder="Ex: 15"
+                  className="w-full pl-3.5 pr-11 py-2 rounded-xl border-2 border-orange-300 bg-white focus:outline-none focus:border-orange-500 text-sm font-extrabold text-orange-950"
+                />
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-orange-700">
+                  min
+                </span>
+              </div>
+            </div>
+          )}
 
           {/* ============================================================== */}
           {/* BLOCO COMERCIAL (Produto Final) OU CUSTO BASE (Sub-receita)    */}

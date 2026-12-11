@@ -199,7 +199,7 @@ export default function ProducaoPage() {
         let lotesQuery = supabase
           .from('producao')
           .select(
-            '*, receitas(id, nome, tipo, unidade_rendimento, requer_fogo, tempo_preparo_horas)'
+            '*, receitas(id, nome, tipo, unidade_rendimento, requer_fogo, tempo_fogo_minutos, tempo_preparo_horas)'
           );
 
         if (exactDate) {
@@ -276,6 +276,9 @@ export default function ProducaoPage() {
                 meta_vendas_mensal: Number(loadedGlobal.meta_vendas_mensal),
                 valor_botijao_gas: Number(loadedGlobal.valor_botijao_gas),
                 custo_gas_por_lote: Number(loadedGlobal.custo_gas_por_lote),
+                custo_gas_por_minuto: Number(
+                  loadedGlobal.custo_gas_por_minuto ?? 0.03
+                ),
                 salario_desejado: Number(loadedGlobal.salario_desejado),
                 dias_trabalhados: Number(loadedGlobal.dias_trabalhados),
                 horas_trabalhadas_dia: Number(
@@ -611,13 +614,19 @@ export default function ProducaoPage() {
       const precoVendaRealUnitario = isSub ? 0 : parseNum(row.preco_venda);
       const maoDeObraUn = Number(recipe?.custo_mao_obra_unidade ?? 0);
       const custoFixoUnidadeRow = isSub ? 0 : globalSummary.custoFixoUnitario;
+      const custoGasLoteRow = recipe?.requer_fogo
+        ? recipe.tempo_fogo_minutos !== undefined
+          ? Math.max(0, Number(recipe.tempo_fogo_minutos) || 0) *
+            globalSummary.custoGasPorMinuto
+          : globalSummary.custoGasPorLote
+        : 0;
 
       const calc = calculateProductionBatch({
         custoInsumosLote,
         custoEmbalagemUnidade,
         custoFixoUnitario: custoFixoUnidadeRow,
         requerFogo: Boolean(recipe?.requer_fogo),
-        custoGasPorLote: globalSummary.custoGasPorLote,
+        custoGasPorLote: custoGasLoteRow,
         maoDeObraUnitaria: maoDeObraUn,
         quantidadeRealProduzida: qtdReal,
         precoVendaRealUnitario,
@@ -630,7 +639,7 @@ export default function ProducaoPage() {
               custoEmbalagemUnidade,
               custoFixoUnitario: custoFixoUnidadeRow,
               requerFogo: Boolean(recipe?.requer_fogo),
-              custoGasPorLote: globalSummary.custoGasPorLote,
+              custoGasPorLote: custoGasLoteRow,
               maoDeObraUnitaria: maoDeObraUn,
               quantidadeRealProduzida: rendimentoEsperado,
               precoVendaRealUnitario,
@@ -664,6 +673,7 @@ export default function ProducaoPage() {
     editing,
     globalSummary.custoFixoUnitario,
     globalSummary.custoGasPorLote,
+    globalSummary.custoGasPorMinuto,
   ]);
 
   // Resumo Consolidado do Lote do Dia (no modal)

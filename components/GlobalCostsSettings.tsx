@@ -35,6 +35,7 @@ interface GlobalFormState {
   meta_vendas_mensal: string;
   valor_botijao_gas: string;
   custo_gas_por_lote: string;
+  custo_gas_por_minuto: string;
   salario_desejado: string;
   dias_trabalhados: string;
   horas_trabalhadas_dia: string;
@@ -58,6 +59,9 @@ function defaultFormState(): GlobalFormState {
     meta_vendas_mensal: String(DEFAULT_GLOBAL_CONFIG.meta_vendas_mensal),
     valor_botijao_gas: DEFAULT_GLOBAL_CONFIG.valor_botijao_gas.toFixed(2),
     custo_gas_por_lote: DEFAULT_GLOBAL_CONFIG.custo_gas_por_lote.toFixed(2),
+    custo_gas_por_minuto: (
+      DEFAULT_GLOBAL_CONFIG.custo_gas_por_minuto ?? 0.03
+    ).toFixed(4),
     salario_desejado: DEFAULT_GLOBAL_CONFIG.salario_desejado.toFixed(2),
     dias_trabalhados: String(DEFAULT_GLOBAL_CONFIG.dias_trabalhados),
     horas_trabalhadas_dia: String(DEFAULT_GLOBAL_CONFIG.horas_trabalhadas_dia),
@@ -118,6 +122,7 @@ export function GlobalCostsSettings() {
             meta_vendas_mensal: String(cfg.meta_vendas_mensal),
             valor_botijao_gas: String(cfg.valor_botijao_gas),
             custo_gas_por_lote: String(cfg.custo_gas_por_lote),
+            custo_gas_por_minuto: String(cfg.custo_gas_por_minuto ?? 0.03),
             salario_desejado: String(cfg.salario_desejado),
             dias_trabalhados: String(cfg.dias_trabalhados),
             horas_trabalhadas_dia: String(cfg.horas_trabalhadas_dia),
@@ -164,6 +169,7 @@ export function GlobalCostsSettings() {
       meta_vendas_mensal: Math.round(parseNum(form.meta_vendas_mensal)),
       valor_botijao_gas: parseNum(form.valor_botijao_gas),
       custo_gas_por_lote: parseNum(form.custo_gas_por_lote),
+      custo_gas_por_minuto: parseNum(form.custo_gas_por_minuto),
       salario_desejado: parseNum(form.salario_desejado),
       dias_trabalhados: Math.round(parseNum(form.dias_trabalhados)),
       horas_trabalhadas_dia: Math.round(parseNum(form.horas_trabalhadas_dia)),
@@ -237,6 +243,7 @@ export function GlobalCostsSettings() {
         meta_vendas_mensal: metaVendas,
         valor_botijao_gas: Math.max(0, parseNum(form.valor_botijao_gas)),
         custo_gas_por_lote: Math.max(0, parseNum(form.custo_gas_por_lote)),
+        custo_gas_por_minuto: Math.max(0, parseNum(form.custo_gas_por_minuto)),
         salario_desejado: Math.max(0, parseNum(form.salario_desejado)),
         dias_trabalhados: dias,
         horas_trabalhadas_dia: horas,
@@ -337,14 +344,17 @@ export function GlobalCostsSettings() {
         <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-[#8c766d]">
-              Gás por Lote Cozido
+              Custo do Gás / Minuto
             </span>
             <div className="p-2 rounded-xl bg-amber-50 text-amber-600">
               <Flame className="w-5 h-5" />
             </div>
           </div>
           <p className="text-2xl font-extrabold text-[#2b1b17] mt-3">
-            {formatCurrency(summary.custoGasPorLote)}
+            {formatUnitCost(summary.custoGasPorMinuto)}
+            <span className="text-xs font-semibold text-[#8c766d] ml-1">
+              /min
+            </span>
           </p>
           <p className="text-xs text-[#8c766d] mt-1">
             Botijão: {formatCurrency(parseNum(form.valor_botijao_gas))}
@@ -733,19 +743,40 @@ export function GlobalCostsSettings() {
 
               <div>
                 <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-                  Custo Gás / Lote (R$) *
+                  Custo Gás / Minuto (R$) *
                 </label>
                 <input
                   type="number"
-                  step="0.01"
+                  step="0.0001"
                   min="0"
                   required
-                  value={form.custo_gas_por_lote}
+                  value={form.custo_gas_por_minuto}
                   onChange={(e) =>
-                    setForm({ ...form, custo_gas_por_lote: e.target.value })
+                    setForm({ ...form, custo_gas_por_minuto: e.target.value })
                   }
+                  placeholder="0.0300"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm font-semibold"
                 />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const botijao = parseNum(form.valor_botijao_gas);
+                    const estimado = botijao > 0 ? botijao / 4333 : 0.03;
+                    setForm({
+                      ...form,
+                      custo_gas_por_minuto: estimado.toFixed(4),
+                    });
+                  }}
+                  className="text-[11px] font-bold text-orange-700 hover:underline mt-1 cursor-pointer"
+                >
+                  Estimar pelo botijão P13 (~
+                  {formatUnitCost(
+                    parseNum(form.valor_botijao_gas) > 0
+                      ? parseNum(form.valor_botijao_gas) / 4333
+                      : 0.03
+                  )}
+                  /min)
+                </button>
               </div>
             </div>
           </section>

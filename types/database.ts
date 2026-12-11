@@ -60,6 +60,7 @@ export interface Receita {
   rendimento_esperado: number;
   unidade_rendimento: string;
   requer_fogo: boolean;
+  tempo_fogo_minutos?: number;
   tempo_preparo_horas: number;
   margem_lucro_desejada: number;
   preco_venda_real: number | null;
@@ -147,7 +148,13 @@ export interface Producao {
   updated_at: string;
   receitas?: Pick<
     Receita,
-    'id' | 'nome' | 'tipo' | 'unidade_rendimento' | 'requer_fogo' | 'tempo_preparo_horas'
+    | 'id'
+    | 'nome'
+    | 'tipo'
+    | 'unidade_rendimento'
+    | 'requer_fogo'
+    | 'tempo_fogo_minutos'
+    | 'tempo_preparo_horas'
   > | null;
 }
 
@@ -324,6 +331,7 @@ export interface ConfiguracaoGlobal {
   meta_vendas_mensal: number;
   valor_botijao_gas: number;
   custo_gas_por_lote: number;
+  custo_gas_por_minuto?: number;
   salario_desejado: number;
   dias_trabalhados: number;
   horas_trabalhadas_dia: number;

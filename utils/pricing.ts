@@ -28,6 +28,7 @@ export interface GlobalCostInputs {
   meta_vendas_mensal: number;
   valor_botijao_gas: number;
   custo_gas_por_lote: number;
+  custo_gas_por_minuto?: number;
   salario_desejado: number;
   dias_trabalhados: number;
   horas_trabalhadas_dia: number;
@@ -53,6 +54,7 @@ export interface GlobalCostSummary {
   margemPerdasPercentual: number;
   markupPadraoPercentual: number;
   custoGasPorLote: number;
+  custoGasPorMinuto: number;
 }
 
 export interface BatchCalculationInputs {
@@ -104,6 +106,7 @@ export const DEFAULT_GLOBAL_CONFIG: GlobalCostInputs = {
   meta_vendas_mensal: 300,
   valor_botijao_gas: 116.0,
   custo_gas_por_lote: 0.3,
+  custo_gas_por_minuto: 0.03,
   salario_desejado: 1200.0,
   dias_trabalhados: 20,
   horas_trabalhadas_dia: 4,
@@ -139,6 +142,10 @@ export function calculateGlobalCosts(
   );
   const metaVendas = Math.max(0, Number(input.meta_vendas_mensal) || 0);
   const custoGasPorLote = Math.max(0, Number(input.custo_gas_por_lote) || 0);
+  const custoGasPorMinuto =
+    input.custo_gas_por_minuto !== undefined
+      ? Math.max(0, Number(input.custo_gas_por_minuto) || 0)
+      : 0.03;
   const salario = Math.max(0, Number(input.salario_desejado) || 0);
   const dias = Math.max(0, Number(input.dias_trabalhados) || 0);
   const horasDia = Math.max(0, Number(input.horas_trabalhadas_dia) || 0);
@@ -190,6 +197,7 @@ export function calculateGlobalCosts(
     margemPerdasPercentual,
     markupPadraoPercentual,
     custoGasPorLote,
+    custoGasPorMinuto,
   };
 }
 
@@ -296,8 +304,10 @@ export interface RecipePricingInputs {
   tempoPreparoHoras: number;
   margemLucroDesejada: number;
   requerFogo?: boolean;
+  tempoFogoMinutos?: number;
   custoFixoUnitarioGlobal?: number;
   custoGasPorLote?: number;
+  custoGasPorMinuto?: number;
   custoFixoHora?: number;
   custoMaoObraHora: number;
   custoMaoObraUnidadeManual?: number | null;
@@ -438,8 +448,15 @@ export function calculateRecipePricing(
     ? (tempoHoras * Math.max(0, Number(input.custoFixoHora) || 0)) / rendimento
     : 0;
 
+  const tempoFogoMin = Math.max(0, Number(input.tempoFogoMinutos ?? 0) || 0);
+  const custoGasPorMinuto = Math.max(
+    0,
+    Number(input.custoGasPorMinuto ?? 0.03) || 0
+  );
   const custoGasTotal = input.requerFogo
-    ? Math.max(0, Number(input.custoGasPorLote) || 0.3)
+    ? input.tempoFogoMinutos !== undefined
+      ? tempoFogoMin * custoGasPorMinuto
+      : Math.max(0, Number(input.custoGasPorLote) || 0.3)
     : 0;
   const custoGasUnidade = rendimento > 0 ? custoGasTotal / rendimento : 0;
 
