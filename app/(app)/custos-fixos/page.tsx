@@ -179,22 +179,17 @@ export default function CustosFixosPage() {
       0,
       parseFloat(salarioMensal.replace(',', '.')) || 0
     );
-    const totalComProLabore = mensal + salarioNum;
-    const rateioContasUnidade = metaNum > 0 ? mensal / metaNum : 0;
-    const proLaboreUnidade = metaNum > 0 ? salarioNum / metaNum : 0;
-    const rateioFixoUnidade = metaNum > 0 ? totalComProLabore / metaNum : 0;
+    // Custo Fixo / un contém APENAS contas fixas (Água, Luz, Transporte fixo, etc. — SEM salário)
+    const rateioFixoUnidade = metaNum > 0 ? mensal / metaNum : 0;
 
     return {
       ativosCount: ativos.length,
       mensal,
       transporteMensal,
-      totalComProLabore,
       diario: mensal / 30,
       metaNum,
       salarioNum,
-      rateioContasUnidade,
       rateioFixoUnidade,
-      proLaboreUnidade,
     };
   }, [custos, metaMensal, salarioMensal]);
 
@@ -650,7 +645,7 @@ export default function CustosFixosPage() {
           <div className="md:col-span-4">
             <label className="flex items-center gap-1.5 text-xs font-bold text-[#2b1b17] mb-1.5">
               <Briefcase className="w-3.5 h-3.5 text-brand" />
-              Salário Mensal Estipulado (Pró-labore) (R$)
+              Salário Mensal Desejado (Meta Financeira) (R$)
             </label>
             <input
               type="number"
@@ -684,23 +679,25 @@ export default function CustosFixosPage() {
           <div className="md:col-span-4 p-3.5 rounded-xl bg-emerald-50/75 border border-emerald-200 flex items-center justify-between gap-3">
             <div>
               <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800">
-                Rateio Fixo / Unidade (Total)
+                Custo Fixo / Unidade (Sem Salário)
               </p>
               <p className="text-lg font-extrabold text-emerald-700 mt-0.5">
                 {formatUnitCost(totals.rateioFixoUnidade)}/un
               </p>
               <p className="text-[10px] text-emerald-900/75">
-                ({formatCurrency(totals.mensal)} +{' '}
-                {formatCurrency(totals.salarioNum)}) ÷{' '}
-                {formatNumber(totals.metaNum)} un
+                {formatCurrency(totals.mensal)} ÷ {formatNumber(totals.metaNum)}{' '}
+                un (apenas contas fixas)
               </p>
             </div>
             <div className="text-right border-l border-emerald-200 pl-3 space-y-0.5">
-              <p className="text-[10px] font-bold text-[#6e5a53]">
-                Contas: {formatUnitCost(totals.rateioContasUnidade)}
+              <p className="text-[10px] font-bold uppercase text-[#6e5a53]">
+                Meta Salarial
               </p>
-              <p className="text-[10px] font-bold text-[#2b1b17]">
-                Pró-labore: {formatUnitCost(totals.proLaboreUnidade)}
+              <p className="text-xs font-extrabold text-[#2b1b17]">
+                {formatCurrency(totals.salarioNum)}/mês
+              </p>
+              <p className="text-[9px] text-[#8c766d]">
+                Acompanhada no Dashboard
               </p>
             </div>
           </div>

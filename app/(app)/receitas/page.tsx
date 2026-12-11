@@ -110,7 +110,7 @@ const emptyForm: ReceitaFormState = {
   requer_fogo: false,
   tempo_fogo_minutos: '0',
   tempo_preparo_minutos: '60',
-  custo_mao_obra_unidade: '',
+  custo_mao_obra_unidade: '1.00',
   margem_lucro_desejada: String(DEFAULT_SUGGESTED_MARKUP_PCT),
   preco_venda_real: '',
   ingredientes: [],
@@ -271,18 +271,14 @@ export default function ReceitasPage() {
     return calculateGlobalCosts(DEFAULT_GLOBAL_CONFIG);
   }, [globalConfig]);
 
-  // Fórmula definitiva do Rateio Fixo Unitário:
-  // (Total Mensal Ativo em Custos Fixos + Salário Mensal Estipulado) / Produção Estimada Mensal
-  const salarioMensalAtivo = Number(
-    globalConfig?.salario_desejado ?? DEFAULT_GLOBAL_CONFIG.salario_desejado
-  );
+  // Custo Fixo / un = APENAS Total Mensal Ativo (Água, Luz, Transporte fixo, etc.) / Meta Mensal (SEM salário)
   const metaMensalAtiva = Number(
     globalConfig?.meta_vendas_mensal ?? DEFAULT_GLOBAL_CONFIG.meta_vendas_mensal
   );
   const custoFixoUnitarioReal = useMemo(() => {
     if (metaMensalAtiva <= 0) return 0;
-    return (totalCustosFixosAtivos + salarioMensalAtivo) / metaMensalAtiva;
-  }, [totalCustosFixosAtivos, salarioMensalAtivo, metaMensalAtiva]);
+    return totalCustosFixosAtivos / metaMensalAtiva;
+  }, [totalCustosFixosAtivos, metaMensalAtiva]);
 
   const insumosMap = useMemo(() => {
     const map = new Map<string, Insumo>();
@@ -386,7 +382,7 @@ export default function ReceitasPage() {
   const livePricing = useMemo(() => {
     const manualLaborTrim = form.custo_mao_obra_unidade.trim();
     const manualLabor =
-      manualLaborTrim !== '' ? parseNum(manualLaborTrim) : null;
+      manualLaborTrim !== '' ? parseNum(manualLaborTrim) : 1.0;
 
     const realPriceTrim = form.preco_venda_real.trim();
     const realPrice = realPriceTrim !== '' ? parseNum(realPriceTrim) : null;
@@ -438,6 +434,7 @@ export default function ReceitasPage() {
       requer_fogo: isSub,
       tempo_fogo_minutos: isSub ? '15' : '0',
       tempo_preparo_minutos: isSub ? '30' : '60',
+      custo_mao_obra_unidade: isSub ? '0' : '1.00',
       margem_lucro_desejada: isSub
         ? '0'
         : String(DEFAULT_SUGGESTED_MARKUP_PCT),
@@ -533,8 +530,8 @@ export default function ReceitasPage() {
           : Math.round(Number(receita.tempo_preparo_horas ?? 1) * 60)
       ),
       custo_mao_obra_unidade:
-        tipoRec === 'produto_final' && manualLabor > 0
-          ? manualLabor.toFixed(2)
+        tipoRec === 'produto_final'
+          ? (manualLabor > 0 ? manualLabor : 1.0).toFixed(2)
           : '',
       margem_lucro_desejada: String(receita.margem_lucro_desejada),
       preco_venda_real:
@@ -639,9 +636,11 @@ export default function ReceitasPage() {
     const tempoFogoMinutos = Math.round(parseNum(form.tempo_fogo_minutos));
     const margem = parseNum(form.margem_lucro_desejada);
     const laborManual =
-      form.custo_mao_obra_unidade.trim() !== ''
+      form.tipo === 'sub_receita'
+        ? 0
+        : form.custo_mao_obra_unidade.trim() !== ''
         ? Math.max(0, parseNum(form.custo_mao_obra_unidade))
-        : 0;
+        : 1.0;
     const precoReal =
       form.preco_venda_real.trim() !== ''
         ? Math.max(0, parseNum(form.preco_venda_real))
@@ -916,13 +915,12 @@ export default function ReceitasPage() {
               Base Técnica Petrolina-PE:
             </span>
             <span className="text-[#54413b]">
-              Rateio Fixo (Contas + Pró-labore):{' '}
+              Custo Fixo / un (sem salário):{' '}
               <strong className="text-[#2b1b17]">
                 {formatUnitCost(custoFixoUnitarioReal)}/un
               </strong>{' '}
               <span className="text-[10px] text-[#8c766d]">
-                ({formatCurrency(totalCustosFixosAtivos)} +{' '}
-                {formatCurrency(salarioMensalAtivo)} ÷ {metaMensalAtiva} un)
+                ({formatCurrency(totalCustosFixosAtivos)} ÷ {metaMensalAtiva} un)
               </span>
             </span>
             <span className="text-[#54413b]">
@@ -1059,7 +1057,7 @@ export default function ReceitasPage() {
             const subs = subReceitasByReceita[receita.id] ?? [];
             const rendRec = Math.max(0.0001, Number(receita.rendimento || 1));
 
-            // Rateio Fixo Unitário real: (Total Mensal Ativo + Salário) / Meta Mensal (0 em sub-receitas)
+            // Custo Fixo / un = APENAS contas fixas ativas ÷ meta mensal (SEM salário; 0 em sub-receitas)
             const custoFixoUnidadeCard = isSubReceita ? 0 : custoFixoUnitarioReal;
             // Gás rigorosamente ZERO se Vai ao Fogo = Não
             const custoGasLoteCard = receita.requer_fogo
@@ -1070,9 +1068,16 @@ export default function ReceitasPage() {
             const custoInsumosUnidadeCard = Number(
               receita.custo_insumos_unidade ?? 0
             );
-            const custoMaoObraUnidadeCard = Number(
-              receita.custo_mao_obra_unidade ?? 0
+            const manualLaborCard = Number(
+              receita.custo_mao_obra_unidade_manual ??
+                receita.custo_mao_obra_unidade ??
+                0
             );
+            const custoMaoObraUnidadeCard = isSubReceita
+              ? Number(receita.custo_mao_obra_unidade ?? 0)
+              : manualLaborCard > 0
+              ? manualLaborCard
+              : 1.0;
             const custoTotalUnitarioCard =
               custoInsumosUnidadeCard +
               custoFixoUnidadeCard +
@@ -1486,21 +1491,29 @@ export default function ReceitasPage() {
                 onChange={(e) =>
                   setForm({ ...form, custo_mao_obra_unidade: e.target.value })
                 }
-                placeholder={laborFromTimeEstimate.toFixed(2)}
+                placeholder={isFormSubReceita ? '0.00' : '1.00'}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#e2d6c8] bg-[#fcfaf7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand text-sm font-bold"
               />
-              <button
-                type="button"
-                onClick={() =>
-                  setForm({
-                    ...form,
-                    custo_mao_obra_unidade: laborFromTimeEstimate.toFixed(2),
-                  })
-                }
-                className="text-[11px] font-bold text-brand hover:underline mt-1 cursor-pointer"
-              >
-                Pelo tempo: {formatCurrency(laborFromTimeEstimate)}/un
-              </button>
+              {!isFormSubReceita && (
+                <div className="flex items-center gap-2 mt-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        custo_mao_obra_unidade: '1.00',
+                      })
+                    }
+                    className="text-[11px] font-bold text-brand hover:underline cursor-pointer"
+                  >
+                    Padrão: R$ 1,00/un
+                  </button>
+                  <span className="text-[11px] text-[#c7b8ad]">•</span>
+                  <span className="text-[11px] text-[#8c766d]">
+                    Soma na Meta Salarial
+                  </span>
+                </div>
+              )}
             </div>
 
             <div>

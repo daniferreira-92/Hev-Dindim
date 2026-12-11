@@ -452,13 +452,12 @@ export default function ProducaoPage() {
     [globalConfig]
   );
 
-  // Rateio Fixo Unitário Real = (Total Mensal Ativo em custos_fixos + Salário Mensal Estipulado) / Meta Mensal
+  // Custo Fixo / un = APENAS contas fixas ativas ÷ Meta Mensal (SEM ratear o salário)
   const custoFixoUnitarioReal = useMemo(() => {
     const meta = Math.max(0, Number(globalConfig.meta_vendas_mensal) || 0);
-    const salario = Math.max(0, Number(globalConfig.salario_desejado) || 0);
     if (meta <= 0) return 0;
-    return (totalCustosFixosAtivos + salario) / meta;
-  }, [totalCustosFixosAtivos, globalConfig.meta_vendas_mensal, globalConfig.salario_desejado]);
+    return totalCustosFixosAtivos / meta;
+  }, [totalCustosFixosAtivos, globalConfig.meta_vendas_mensal]);
 
   function buildRowForRecipe(
     recipe: ReceitaComCusto | undefined,
@@ -653,7 +652,16 @@ export default function ProducaoPage() {
         ? bd.custoEmbalagemUnidade
         : fallbackPackagingUnit;
       const precoVendaRealUnitario = isSub ? 0 : parseNum(row.preco_venda);
-      const maoDeObraUn = Number(recipe?.custo_mao_obra_unidade ?? 0);
+      const manualLaborRec = Number(
+        recipe?.custo_mao_obra_unidade_manual ??
+          recipe?.custo_mao_obra_unidade ??
+          0
+      );
+      const maoDeObraUn = isSub
+        ? Number(recipe?.custo_mao_obra_unidade ?? 0)
+        : manualLaborRec > 0
+        ? manualLaborRec
+        : 1.0;
       const custoFixoUnidadeRow = isSub ? 0 : custoFixoUnitarioReal;
       const custoGasLoteRow = recipe?.requer_fogo
         ? recipe.tempo_fogo_minutos !== undefined

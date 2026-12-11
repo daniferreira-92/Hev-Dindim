@@ -32,6 +32,8 @@ import {
   Store,
   ShoppingBag,
   Recycle,
+  Target,
+  Briefcase,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type {
@@ -71,6 +73,13 @@ export default function DashboardPage() {
   const [rankingSource, setRankingSource] = useState<'produzidos' | 'vendidos'>(
     'produzidos'
   );
+  const [salarySource, setSalarySource] = useState<'producao' | 'vendas'>(
+    'producao'
+  );
+  const [salaryGoalConfig, setSalaryGoalConfig] = useState<{
+    salario_desejado: number;
+    meta_vendas_mensal: number;
+  }>({ salario_desejado: 1200, meta_vendas_mensal: 300 });
   const [insumos, setInsumos] = useState<Insumo[]>([]);
   const [receitas, setReceitas] = useState<ReceitaComCusto[]>([]);
   const [producoes, setProducoes] = useState<Producao[]>([]);
@@ -99,12 +108,13 @@ export default function DashboardPage() {
           vendRes,
           casaRes,
           comRes,
+          cfgRes,
         ] = await Promise.all([
           supabase.from('insumos').select('*'),
           supabase.from('vw_receitas_custos').select('*'),
           supabase
             .from('producao')
-            .select('*, receitas(id, nome, unidade_rendimento)')
+            .select('*, receitas(id, nome, tipo, unidade_rendimento)')
             .order('data_producao', { ascending: false }),
           supabase.from('custos_fixos').select('*'),
           supabase
@@ -119,6 +129,11 @@ export default function DashboardPage() {
             .order('data_venda', { ascending: false }),
           supabase.from('vw_estoque_casa').select('*'),
           supabase.from('vw_estoque_comercios').select('*'),
+          supabase
+            .from('configuracoes_globais')
+            .select('salario_desejado, meta_vendas_mensal')
+            .eq('id', 1)
+            .maybeSingle(),
         ]);
 
         if (insRes.error) throw insRes.error;
@@ -142,6 +157,12 @@ export default function DashboardPage() {
           }
           if (!comRes.error) {
             setEstoqueComercios((comRes.data as EstoqueComercioRow[]) ?? []);
+          }
+          if (!cfgRes.error && cfgRes.data) {
+            setSalaryGoalConfig({
+              salario_desejado: Number(cfgRes.data.salario_desejado ?? 1200),
+              meta_vendas_mensal: Number(cfgRes.data.meta_vendas_mensal ?? 300),
+            });
           }
           setError(null);
         }
@@ -472,6 +493,102 @@ export default function DashboardPage() {
     currentMonthPrefix,
   ]);
 
+  // Progresso da Meta Salarial (Mão de Obra acumulada no mês atual)
+  const salaryGoalMetrics = useMemo(() => {
+    const metaSalarial = Math.max(0, Number(salaryGoalConfig.salario_desejado || 1200));
+    const metaUnidades = Math.max(1, Number(salaryGoalConfig.meta_vendas_mensal || 300));
+
+    const recipeById = new Map<string, ReceitaComCusto>();
+    for (const r of receitas) {
+      recipeById.set(r.id, r);
+    }
+
+    const resolveRecipeLaborUnit = (receitaId?: string | null) => {
+      if (!receitaId) return 1.0;
+      const r = recipeById.get(receitaId);
+      if (!r) return 1.0;
+      if (r.tipo === 'sub_receita') return 0;
+      const manual = Number(r.custo_mao_obra_unidade_manual ?? r.custo_mao_obra_unidade ?? 0);
+      return manual > 0 ? manual : 1.0;
+    };
+
+    let acumuladoProducao = 0;
+    let unidadesProducao = 0;
+    for (const p of producoes) {
+      if (p.status === 'cancelado') continue;
+      if (currentMonthPrefix && !p.data_producao.startsWith(currentMonthPrefix)) {
+        continue;
+      }
+      const r = recipeById.get(p.receita_id);
+      const isSubReceita =
+        p.receitas?.tipo === 'sub_receita' || r?.tipo === 'sub_receita';
+      if (isSubReceita) continue;
+
+      const qty = Math.max(0, Number(p.quantidade_real ?? 0));
+      const loteLabor = Number(p.custo_mao_obra_unitario_lote ?? 0);
+      const unitLabor =
+        loteLabor > 0 ? loteLabor : resolveRecipeLaborUnit(p.receita_id);
+
+      acumuladoProducao += qty * unitLabor;
+      unidadesProducao += qty;
+    }
+
+    let acumuladoVendas = 0;
+    let unidadesVendas = 0;
+    for (const v of vendas) {
+      if (currentMonthPrefix && !v.data_venda.startsWith(currentMonthPrefix)) {
+        continue;
+      }
+      if (v.venda_itens && v.venda_itens.length > 0) {
+        for (const item of v.venda_itens) {
+          const qty = Math.max(0, Number(item.quantidade ?? 0));
+          acumuladoVendas += qty * resolveRecipeLaborUnit(item.receita_id);
+          unidadesVendas += qty;
+        }
+      } else {
+        const qty = Math.max(
+          0,
+          Number(v.quantidade_vendida ?? v.total_unidades ?? 0)
+        );
+        acumuladoVendas += qty * resolveRecipeLaborUnit(v.receita_id);
+        unidadesVendas += qty;
+      }
+    }
+
+    const acumulado =
+      salarySource === 'producao' ? acumuladoProducao : acumuladoVendas;
+    const unidades =
+      salarySource === 'producao' ? unidadesProducao : unidadesVendas;
+    const faltante = Math.max(0, metaSalarial - acumulado);
+    const excedente = Math.max(0, acumulado - metaSalarial);
+    const percentual = metaSalarial > 0 ? (acumulado / metaSalarial) * 100 : 0;
+    const percentualBarra = Math.min(100, Math.max(0, percentual));
+    const metaAtingida = metaSalarial > 0 && acumulado >= metaSalarial;
+
+    return {
+      metaSalarial,
+      metaUnidades,
+      acumulado,
+      unidades,
+      acumuladoProducao,
+      unidadesProducao,
+      acumuladoVendas,
+      unidadesVendas,
+      faltante,
+      excedente,
+      percentual,
+      percentualBarra,
+      metaAtingida,
+    };
+  }, [
+    salaryGoalConfig,
+    receitas,
+    producoes,
+    vendas,
+    currentMonthPrefix,
+    salarySource,
+  ]);
+
   const showOnboarding =
     insumos.length === 0 || receitas.length === 0 || producoes.length === 0;
 
@@ -703,6 +820,162 @@ export default function DashboardPage() {
               </p>
             </Link>
           </div>
+
+          {/* Novo Relatório: Progresso da Meta Salarial */}
+          <section className="bg-white rounded-3xl border border-[#eae0d5] p-6 shadow-xs space-y-5">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="flex items-start sm:items-center gap-3.5">
+                <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                  <Target className="w-6 h-6" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-lg font-extrabold text-[#2b1b17]">
+                      Progresso da Meta Salarial
+                    </h2>
+                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-extrabold">
+                      {currentMonthPrefix
+                        ? formatMonthLabel(currentMonthPrefix)
+                        : 'Mês Atual'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#6e5a53] mt-0.5">
+                    Soma da mão de obra fixa (ex: R$ 1,00/un) das unidades{' '}
+                    {salarySource === 'producao'
+                      ? 'efetivamente produzidas'
+                      : 'efetivamente vendidas'}{' '}
+                    neste mês.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex p-1 rounded-xl bg-[#faf6f1] border border-[#eae0d5]">
+                  <button
+                    type="button"
+                    onClick={() => setSalarySource('producao')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      salarySource === 'producao'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'text-[#6e5a53] hover:text-[#2b1b17]'
+                    }`}
+                  >
+                    Produção ({formatNumber(salaryGoalMetrics.unidadesProducao)} un)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSalarySource('vendas')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      salarySource === 'vendas'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'text-[#6e5a53] hover:text-[#2b1b17]'
+                    }`}
+                  >
+                    Vendas ({formatNumber(salaryGoalMetrics.unidadesVendas)} un)
+                  </button>
+                </div>
+
+                <Link
+                  href="/custos-fixos"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#faf6f1] hover:bg-[#f2e8dc] text-[#2b1b17] border border-[#eae0d5] text-xs font-bold transition-colors"
+                >
+                  <Briefcase className="w-3.5 h-3.5 text-brand" />
+                  <span>Ajustar Meta</span>
+                </Link>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="rounded-2xl bg-[#fcfaf7] border border-[#eae0d5] p-4">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#8c766d]">
+                  Meta Salarial Mensal
+                </p>
+                <p className="text-2xl font-extrabold text-[#2b1b17] mt-1.5">
+                  {formatCurrency(salaryGoalMetrics.metaSalarial)}
+                </p>
+                <p className="text-[11px] text-[#8c766d] mt-1">
+                  Produção estimada: {formatNumber(salaryGoalMetrics.metaUnidades)} un/mês
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-emerald-50/70 border border-emerald-200 p-4">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                  Mão de Obra Acumulada no Mês
+                </p>
+                <p className="text-2xl font-extrabold text-emerald-700 mt-1.5">
+                  {formatCurrency(salaryGoalMetrics.acumulado)}
+                </p>
+                <p className="text-[11px] text-emerald-800/80 font-medium mt-1">
+                  {formatNumber(salaryGoalMetrics.unidades)} un{' '}
+                  {salarySource === 'producao' ? 'produzidas' : 'vendidas'} no mês
+                </p>
+              </div>
+
+              <div
+                className={`rounded-2xl border p-4 ${
+                  salaryGoalMetrics.metaAtingida
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-amber-50/70 border-amber-200'
+                }`}
+              >
+                <p
+                  className={`text-[11px] font-bold uppercase tracking-wider ${
+                    salaryGoalMetrics.metaAtingida
+                      ? 'text-emerald-100'
+                      : 'text-amber-800'
+                  }`}
+                >
+                  {salaryGoalMetrics.metaAtingida
+                    ? 'Meta Salarial Batida!'
+                    : 'Falta para Bater a Meta'}
+                </p>
+                <p
+                  className={`text-2xl font-extrabold mt-1.5 ${
+                    salaryGoalMetrics.metaAtingida
+                      ? 'text-white'
+                      : 'text-amber-800'
+                  }`}
+                >
+                  {salaryGoalMetrics.metaAtingida
+                    ? `+${formatCurrency(salaryGoalMetrics.excedente)}`
+                    : formatCurrency(salaryGoalMetrics.faltante)}
+                </p>
+                <p
+                  className={`text-[11px] font-medium mt-1 ${
+                    salaryGoalMetrics.metaAtingida
+                      ? 'text-emerald-100'
+                      : 'text-amber-900/75'
+                  }`}
+                >
+                  {salaryGoalMetrics.metaAtingida
+                    ? 'Acima do seu salário mensal estipulado'
+                    : `Restam ~${formatNumber(
+                        Math.ceil(salaryGoalMetrics.faltante),
+                        0
+                      )} un (a R$ 1,00/un)`}
+                </p>
+              </div>
+            </div>
+
+            {/* Barra de Progresso Visual (Verde) */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-extrabold text-emerald-700">
+                  {formatPercent(salaryGoalMetrics.percentual)} da meta salarial alcançada
+                </span>
+                <span className="font-semibold text-[#6e5a53]">
+                  {formatCurrency(salaryGoalMetrics.acumulado)} de{' '}
+                  {formatCurrency(salaryGoalMetrics.metaSalarial)}
+                </span>
+              </div>
+              <div className="w-full h-4 rounded-full bg-emerald-100/90 overflow-hidden border border-emerald-200/80">
+                <div
+                  className="h-full rounded-full bg-emerald-500 transition-all duration-500 ease-out"
+                  style={{ width: `${salaryGoalMetrics.percentualBarra}%` }}
+                />
+              </div>
+            </div>
+          </section>
 
           {/* Card Diferencial (FASE 4): Economia com Aproveitamento de Sobras no Mês */}
           <div className="bg-emerald-50/80 rounded-2xl border border-emerald-200 p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">

@@ -379,20 +379,17 @@ export function GlobalCostsSettings() {
         <div className="bg-white rounded-2xl border border-[#eae0d5] p-5 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-[#8c766d]">
-              Mão de Obra / Hora
+              Meta Salarial (Mês)
             </span>
             <div className="p-2 rounded-xl bg-brand-soft text-brand">
               <Briefcase className="w-5 h-5" />
             </div>
           </div>
           <p className="text-2xl font-extrabold text-brand mt-3">
-            {formatCurrency(summary.maoDeObraHora)}
-            <span className="text-xs font-semibold text-[#8c766d] ml-1">
-              /h
-            </span>
+            {formatCurrency(parseNum(form.salario_desejado))}
           </p>
           <p className="text-xs text-[#8c766d] mt-1">
-            {formatNumber(summary.totalHorasMes, 0)} horas trabalhadas/mês
+            Meta financeira • acompanhada no Dashboard
           </p>
         </div>
       </div>
@@ -724,7 +721,7 @@ export function GlobalCostsSettings() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-                  Meta Vendas (un/mês) *
+                  Produção Estimada (Meta Mensal) *
                 </label>
                 <input
                   type="number"
@@ -796,7 +793,7 @@ export function GlobalCostsSettings() {
             </div>
           </section>
 
-          {/* Bloco 4: Mão de Obra / Pró-labore */}
+          {/* Bloco 4: Meta Salarial / Pró-labore */}
           <section className="bg-white rounded-2xl border border-[#eae0d5] p-6 shadow-xs space-y-4">
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#f3ebe2]">
               <div className="flex items-center gap-3">
@@ -805,22 +802,22 @@ export function GlobalCostsSettings() {
                 </div>
                 <div>
                   <h2 className="text-base font-extrabold text-[#2b1b17]">
-                    Mão de Obra (Pró-labore)
+                    Meta Salarial (Pró-labore)
                   </h2>
                   <p className="text-xs text-[#8c766d]">
-                    Valor da sua hora aplicado no tempo de preparo de cada lote.
+                    Tratada como meta financeira no Dashboard (não entra no rateio do Custo Fixo por unidade). Cada receita define sua Mão de Obra fixa (padrão R$ 1,00/un).
                   </p>
                 </div>
               </div>
-              <span className="px-2.5 py-1 rounded-lg bg-brand-soft text-brand text-xs font-extrabold">
-                {formatCurrency(summary.maoDeObraHora)}/h
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-extrabold">
+                Meta: {formatCurrency(parseNum(form.salario_desejado))}
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="block text-sm font-semibold text-[#2b1b17] mb-1.5">
-                  Salário Desejado (R$) *
+                  Salário Desejado (Meta Mensal R$) *
                 </label>
                 <input
                   type="number"
