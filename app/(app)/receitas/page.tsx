@@ -236,6 +236,9 @@ export default function ReceitasPage() {
         valor_botijao_gas: Number(globalConfig.valor_botijao_gas),
         custo_gas_por_lote: Number(globalConfig.custo_gas_por_lote),
         custo_gas_por_minuto: Number(globalConfig.custo_gas_por_minuto ?? 0.03),
+        custo_transporte_fixo_mensal: Number(
+          globalConfig.custo_transporte_fixo_mensal ?? 0
+        ),
         salario_desejado: Number(globalConfig.salario_desejado),
         dias_trabalhados: Number(globalConfig.dias_trabalhados),
         horas_trabalhadas_dia: Number(globalConfig.horas_trabalhadas_dia),

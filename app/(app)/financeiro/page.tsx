@@ -42,6 +42,7 @@ const CATEGORIAS_DESPESA = [
   'Compra de Insumos',
   'Embalagens',
   'Custo Fixo',
+  'Transporte / Logística',
   'Entrega / Frete',
   'Marketing',
   'Equipamentos',

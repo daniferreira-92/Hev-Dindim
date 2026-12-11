@@ -29,6 +29,7 @@ export interface GlobalCostInputs {
   valor_botijao_gas: number;
   custo_gas_por_lote: number;
   custo_gas_por_minuto?: number;
+  custo_transporte_fixo_mensal?: number;
   salario_desejado: number;
   dias_trabalhados: number;
   horas_trabalhadas_dia: number;
@@ -44,6 +45,7 @@ export interface GlobalCostSummary {
   consumoFreezerRateadoKwh: number;
   consumoEnergiaTotalKwh: number;
   custoEnergiaMensal: number;
+  custoTransporteFixoMensal: number;
   custoFixoMensalTotal: number;
   custoFixoUnitario: number;
   totalHorasMes: number;
@@ -107,6 +109,7 @@ export const DEFAULT_GLOBAL_CONFIG: GlobalCostInputs = {
   valor_botijao_gas: 116.0,
   custo_gas_por_lote: 0.3,
   custo_gas_por_minuto: 0.03,
+  custo_transporte_fixo_mensal: 0,
   salario_desejado: 1200.0,
   dias_trabalhados: 20,
   horas_trabalhadas_dia: 4,
@@ -155,7 +158,12 @@ export function calculateGlobalCosts(
   const consumoEnergiaTotalKwh =
     consumoFreezerRateadoKwh + consumoLiquidificador;
   const custoEnergiaMensal = consumoEnergiaTotalKwh * tarifaKwh;
-  const custoFixoMensalTotal = custoAguaMensal + custoEnergiaMensal;
+  const custoTransporteFixoMensal = Math.max(
+    0,
+    Number(input.custo_transporte_fixo_mensal ?? 0) || 0
+  );
+  const custoFixoMensalTotal =
+    custoAguaMensal + custoEnergiaMensal + custoTransporteFixoMensal;
   const custoFixoUnitario =
     metaVendas > 0 ? custoFixoMensalTotal / metaVendas : 0;
 
@@ -187,6 +195,7 @@ export function calculateGlobalCosts(
     consumoFreezerRateadoKwh,
     consumoEnergiaTotalKwh,
     custoEnergiaMensal,
+    custoTransporteFixoMensal,
     custoFixoMensalTotal,
     custoFixoUnitario,
     totalHorasMes,

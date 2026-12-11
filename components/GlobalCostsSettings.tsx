@@ -36,6 +36,7 @@ interface GlobalFormState {
   valor_botijao_gas: string;
   custo_gas_por_lote: string;
   custo_gas_por_minuto: string;
+  custo_transporte_fixo_mensal: string;
   salario_desejado: string;
   dias_trabalhados: string;
   horas_trabalhadas_dia: string;
@@ -62,6 +63,9 @@ function defaultFormState(): GlobalFormState {
     custo_gas_por_minuto: (
       DEFAULT_GLOBAL_CONFIG.custo_gas_por_minuto ?? 0.03
     ).toFixed(4),
+    custo_transporte_fixo_mensal: (
+      DEFAULT_GLOBAL_CONFIG.custo_transporte_fixo_mensal ?? 0
+    ).toFixed(2),
     salario_desejado: DEFAULT_GLOBAL_CONFIG.salario_desejado.toFixed(2),
     dias_trabalhados: String(DEFAULT_GLOBAL_CONFIG.dias_trabalhados),
     horas_trabalhadas_dia: String(DEFAULT_GLOBAL_CONFIG.horas_trabalhadas_dia),
@@ -123,6 +127,9 @@ export function GlobalCostsSettings() {
             valor_botijao_gas: String(cfg.valor_botijao_gas),
             custo_gas_por_lote: String(cfg.custo_gas_por_lote),
             custo_gas_por_minuto: String(cfg.custo_gas_por_minuto ?? 0.03),
+            custo_transporte_fixo_mensal: String(
+              cfg.custo_transporte_fixo_mensal ?? 0
+            ),
             salario_desejado: String(cfg.salario_desejado),
             dias_trabalhados: String(cfg.dias_trabalhados),
             horas_trabalhadas_dia: String(cfg.horas_trabalhadas_dia),
@@ -170,6 +177,7 @@ export function GlobalCostsSettings() {
       valor_botijao_gas: parseNum(form.valor_botijao_gas),
       custo_gas_por_lote: parseNum(form.custo_gas_por_lote),
       custo_gas_por_minuto: parseNum(form.custo_gas_por_minuto),
+      custo_transporte_fixo_mensal: parseNum(form.custo_transporte_fixo_mensal),
       salario_desejado: parseNum(form.salario_desejado),
       dias_trabalhados: Math.round(parseNum(form.dias_trabalhados)),
       horas_trabalhadas_dia: Math.round(parseNum(form.horas_trabalhadas_dia)),
@@ -244,6 +252,10 @@ export function GlobalCostsSettings() {
         valor_botijao_gas: Math.max(0, parseNum(form.valor_botijao_gas)),
         custo_gas_por_lote: Math.max(0, parseNum(form.custo_gas_por_lote)),
         custo_gas_por_minuto: Math.max(0, parseNum(form.custo_gas_por_minuto)),
+        custo_transporte_fixo_mensal: Math.max(
+          0,
+          parseNum(form.custo_transporte_fixo_mensal)
+        ),
         salario_desejado: Math.max(0, parseNum(form.salario_desejado)),
         dias_trabalhados: dias,
         horas_trabalhadas_dia: horas,
@@ -321,6 +333,9 @@ export function GlobalCostsSettings() {
           <p className="text-xs text-[#8c766d] mt-1">
             Água {formatCurrency(summary.custoAguaMensal)} + Luz{' '}
             {formatCurrency(summary.custoEnergiaMensal)}
+            {summary.custoTransporteFixoMensal > 0
+              ? ` + Transp. ${formatCurrency(summary.custoTransporteFixoMensal)}`
+              : ''}
           </p>
         </div>
 

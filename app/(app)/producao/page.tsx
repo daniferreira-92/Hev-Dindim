@@ -29,6 +29,7 @@ import {
   ChevronDown,
   ChevronUp,
   FlaskConical,
+  Car,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type {
@@ -97,7 +98,9 @@ interface GroupedBatch {
   items: Producao[];
   totalUnidades: number;
   custoTotal: number;
+  custoTransporteTotal: number;
   faturamentoTotal: number;
+  lucroBrutoTotal: number;
   lucroTotal: number;
   economiaSobrasTotal: number;
   hasSobras: boolean;
@@ -179,6 +182,7 @@ export default function ProducaoPage() {
   const [dataProducao, setDataProducao] = useState<string>('');
   const [loteCode, setLoteCode] = useState<string>('');
   const [observacoes, setObservacoes] = useState<string>('');
+  const [custoTransporte, setCustoTransporte] = useState<string>('');
   const [darBaixaEstoque, setDarBaixaEstoque] = useState<boolean>(true);
   const [rows, setRows] = useState<BatchCartRow[]>([]);
   const [saving, setSaving] = useState(false);
@@ -278,6 +282,9 @@ export default function ProducaoPage() {
                 custo_gas_por_lote: Number(loadedGlobal.custo_gas_por_lote),
                 custo_gas_por_minuto: Number(
                   loadedGlobal.custo_gas_por_minuto ?? 0.03
+                ),
+                custo_transporte_fixo_mensal: Number(
+                  loadedGlobal.custo_transporte_fixo_mensal ?? 0
                 ),
                 salario_desejado: Number(loadedGlobal.salario_desejado),
                 dias_trabalhados: Number(loadedGlobal.dias_trabalhados),
@@ -471,6 +478,7 @@ export default function ProducaoPage() {
     setDataProducao(today);
     setLoteCode(buildDailyBatchCode(today, lotes));
     setObservacoes('');
+    setCustoTransporte('');
     setDarBaixaEstoque(true);
     setRows(receitas[0] ? [buildRowForRecipe(receitas[0], 'row-1')] : []);
     setBatchModalOpen(true);
@@ -481,6 +489,11 @@ export default function ProducaoPage() {
     setDataProducao(item.data_producao);
     setLoteCode(item.lote);
     setObservacoes(item.observacoes ?? '');
+    setCustoTransporte(
+      Number(item.custo_transporte ?? 0) > 0
+        ? Number(item.custo_transporte).toFixed(2)
+        : ''
+    );
     setDarBaixaEstoque(false);
     setRows([
       {
@@ -690,7 +703,7 @@ export default function ProducaoPage() {
         custoTotalDia: acc.custoTotalDia + item.calc.custoTotalLote,
         faturamentoTotalDia:
           acc.faturamentoTotalDia + item.calc.faturamentoPrevistoLote,
-        lucroRealTotalDia: acc.lucroRealTotalDia + item.calc.lucroRealLote,
+        lucroBrutoTotalDia: acc.lucroBrutoTotalDia + item.calc.lucroRealLote,
         economiaTotalSobrasDia: acc.economiaTotalSobrasDia + item.economiaSobras,
       }),
       {
@@ -702,23 +715,29 @@ export default function ProducaoPage() {
         custoTotalMaoObra: 0,
         custoTotalDia: 0,
         faturamentoTotalDia: 0,
-        lucroRealTotalDia: 0,
+        lucroBrutoTotalDia: 0,
         economiaTotalSobrasDia: 0,
       }
     );
 
+    // Transporte variável NÃO entra no custo unitário do dindin — é abatido apenas do Lucro Líquido Real
+    const custoTransporteDia = Math.max(0, parseNum(custoTransporte));
+    const lucroRealTotalDia = totals.lucroBrutoTotalDia - custoTransporteDia;
+
     const margemMediaDiaPct =
       totals.faturamentoTotalDia > 0
-        ? (totals.lucroRealTotalDia / totals.faturamentoTotalDia) * 100
+        ? (lucroRealTotalDia / totals.faturamentoTotalDia) * 100
         : 0;
 
     return {
       ...totals,
+      custoTransporteDia,
+      lucroRealTotalDia,
       margemMediaDiaPct,
       outrosCustosDia:
         totals.custoTotalFixo + totals.custoTotalGas + totals.custoTotalMaoObra,
     };
-  }, [computedRows]);
+  }, [computedRows, custoTransporte]);
 
   // Baixa Consolidada de Estoque para TODOS os sabores do carrinho
   const consolidatedStockDeduction = useMemo(() => {
@@ -883,7 +902,13 @@ export default function ProducaoPage() {
       const supabase = createClient();
       const prodDate = dataProducao || getTodayISO();
 
-      const buildPayload = (item: (typeof validItems)[number]) => ({
+      const transporteVal =
+        Math.round(Math.max(0, parseNum(custoTransporte)) * 100) / 100;
+
+      const buildPayload = (
+        item: (typeof validItems)[number],
+        idx: number
+      ) => ({
         data_producao: prodDate,
         receita_id: item.row.receita_id,
         lote: loteCode.trim(),
@@ -910,6 +935,7 @@ export default function ProducaoPage() {
           Math.round(item.calc.custoTotalLote * 100) / 100,
         valor_unitario_venda:
           Math.round(item.precoVendaRealUnitario * 100) / 100,
+        custo_transporte: idx === 0 ? transporteVal : 0,
         status: 'concluido' as const,
         usou_estoque_previo: item.row.usou_estoque_previo,
         economia_sobras: Math.round(item.economiaSobras * 100) / 100,
@@ -919,19 +945,70 @@ export default function ProducaoPage() {
       if (editing) {
         const { error } = await supabase
           .from('producao')
-          .update(buildPayload(validItems[0]))
+          .update(buildPayload(validItems[0], 0))
           .eq('id', editing.id);
         if (error) throw error;
 
+        // Sincroniza despesa de transporte no Financeiro (sem duplicar)
+        await supabase
+          .from('financeiro')
+          .delete()
+          .eq('producao_id', editing.id)
+          .eq('tipo', 'despesa')
+          .eq('categoria', 'Transporte / Logística');
+
+        if (transporteVal > 0) {
+          const { error: finErr } = await supabase.from('financeiro').insert({
+            data_lancamento: prodDate,
+            tipo: 'despesa',
+            categoria: 'Transporte / Logística',
+            descricao: `Transporte / Entrega — Lote ${loteCode.trim()}`,
+            valor: transporteVal,
+            status: 'pago',
+            producao_id: editing.id,
+            observacoes:
+              observacoes.trim() ||
+              'Custo variável de transporte vinculado ao lote de produção',
+          });
+          if (finErr) throw finErr;
+        }
+
         setFeedback({
           type: 'success',
-          message: `Lote "${loteCode.trim()}" atualizado com sucesso!`,
+          message: `Lote "${loteCode.trim()}" atualizado com sucesso!${
+            transporteVal > 0
+              ? ` Despesa de transporte (${formatCurrency(
+                  transporteVal
+                )}) sincronizada no Financeiro.`
+              : ''
+          }`,
         });
         setEditing(null);
       } else {
-        const payloads = validItems.map(buildPayload);
-        const { error } = await supabase.from('producao').insert(payloads);
+        const payloads = validItems.map((it, idx) => buildPayload(it, idx));
+        const { data: insertedRows, error } = await supabase
+          .from('producao')
+          .insert(payloads)
+          .select('id');
         if (error) throw error;
+
+        // Registra automaticamente a saída de transporte variável na aba Financeiro
+        const firstProducaoId = insertedRows?.[0]?.id ?? null;
+        if (transporteVal > 0) {
+          const { error: finErr } = await supabase.from('financeiro').insert({
+            data_lancamento: prodDate,
+            tipo: 'despesa',
+            categoria: 'Transporte / Logística',
+            descricao: `Transporte / Entrega — Lote ${loteCode.trim()}`,
+            valor: transporteVal,
+            status: 'pago',
+            producao_id: firstProducaoId,
+            observacoes:
+              observacoes.trim() ||
+              'Custo variável de transporte lançado no lote de produção',
+          });
+          if (finErr) throw finErr;
+        }
 
         let baixadosCount = 0;
         let alertasPosBaixa = 0;
@@ -981,13 +1058,20 @@ export default function ProducaoPage() {
               }.`
             : '';
 
+        const transpMsg =
+          transporteVal > 0
+            ? ` Despesa de transporte (${formatCurrency(
+                transporteVal
+              )}) lançada automaticamente no Financeiro.`
+            : '';
+
         setFeedback({
           type: 'success',
           message: `${loteCode.trim()} salvo com ${validItems.length} sabor(es) (${formatNumber(
             daySummary.totalUnidades
-          )} un)! Lucro real total: ${formatCurrency(
+          )} un)! Lucro líquido real: ${formatCurrency(
             daySummary.lucroRealTotalDia
-          )} (${formatPercent(daySummary.margemMediaDiaPct)}).${stockMsg}`,
+          )} (${formatPercent(daySummary.margemMediaDiaPct)}).${stockMsg}${transpMsg}`,
         });
       }
 
@@ -1014,6 +1098,7 @@ export default function ProducaoPage() {
     setFeedback(null);
     try {
       const supabase = createClient();
+      await supabase.from('financeiro').delete().eq('producao_id', item.id);
       const { error } = await supabase
         .from('producao')
         .delete()
@@ -1048,6 +1133,7 @@ export default function ProducaoPage() {
     try {
       const supabase = createClient();
       const ids = group.items.map((i) => i.id);
+      await supabase.from('financeiro').delete().in('producao_id', ids);
       const { error } = await supabase.from('producao').delete().in('id', ids);
       if (error) throw error;
 
@@ -1095,12 +1181,21 @@ export default function ProducaoPage() {
     for (const item of filteredLotes) {
       const key = `${item.data_producao}__${item.lote}`;
       const existing = map.get(key);
+      const transpItem = Number(item.custo_transporte ?? 0);
+      const lucroBrutoItem = Number(item.lucro);
+      const lucroLiquidoItem =
+        item.lucro_liquido !== undefined && item.lucro_liquido !== null
+          ? Number(item.lucro_liquido)
+          : lucroBrutoItem - transpItem;
+
       if (existing) {
         existing.items.push(item);
         existing.totalUnidades += Number(item.quantidade_real);
         existing.custoTotal += Number(item.custo_total_producao);
+        existing.custoTransporteTotal += transpItem;
         existing.faturamentoTotal += Number(item.faturamento);
-        existing.lucroTotal += Number(item.lucro);
+        existing.lucroBrutoTotal += lucroBrutoItem;
+        existing.lucroTotal += lucroLiquidoItem;
         existing.economiaSobrasTotal += Number(item.economia_sobras ?? 0);
         if (item.usou_estoque_previo) existing.hasSobras = true;
       } else {
@@ -1111,8 +1206,10 @@ export default function ProducaoPage() {
           items: [item],
           totalUnidades: Number(item.quantidade_real),
           custoTotal: Number(item.custo_total_producao),
+          custoTransporteTotal: transpItem,
           faturamentoTotal: Number(item.faturamento),
-          lucroTotal: Number(item.lucro),
+          lucroBrutoTotal: lucroBrutoItem,
+          lucroTotal: lucroLiquidoItem,
           economiaSobrasTotal: Number(item.economia_sobras ?? 0),
           hasSobras: Boolean(item.usou_estoque_previo),
         });
@@ -1128,7 +1225,11 @@ export default function ProducaoPage() {
         unidades: acc.unidades + Number(l.quantidade_real),
         faturamento: acc.faturamento + Number(l.faturamento),
         custo: acc.custo + Number(l.custo_total_producao),
-        lucro: acc.lucro + Number(l.lucro),
+        lucro:
+          acc.lucro +
+          (l.lucro_liquido !== undefined && l.lucro_liquido !== null
+            ? Number(l.lucro_liquido)
+            : Number(l.lucro) - Number(l.custo_transporte ?? 0)),
       }),
       { unidades: 0, faturamento: 0, custo: 0, lucro: 0 }
     );
@@ -1517,6 +1618,11 @@ export default function ProducaoPage() {
                           <p className="text-[11px] text-[#8c766d]">
                             {formatPercent(margemLote)} margem
                           </p>
+                          {group.custoTransporteTotal > 0 && (
+                            <p className="text-[10px] font-bold text-sky-700 mt-0.5">
+                              Transp.: −{formatCurrency(group.custoTransporteTotal)}
+                            </p>
+                          )}
                         </td>
                         <td className="py-4 px-5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1">
@@ -2164,6 +2270,44 @@ export default function ProducaoPage() {
             </div>
           )}
 
+          {/* Campo Opcional: Custo de Entrega / Transporte Variável do Lote */}
+          <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-lg bg-sky-100 text-sky-700 shrink-0 mt-0.5">
+                <Car className="w-4 h-4" />
+              </div>
+              <div>
+                <label
+                  htmlFor="custo-transporte-lote"
+                  className="block text-xs font-extrabold text-sky-950"
+                >
+                  Custo de Entrega/Transporte (R$) — Opcional
+                </label>
+                <p className="text-[11px] text-sky-900/80 mt-0.5">
+                  Uber, combustível, Zona Azul ou estacionamento deste lote.{' '}
+                  <strong>Não inflaciona o custo unitário do dindin</strong> — é
+                  abatido do Lucro Líquido Real e lançado automaticamente como
+                  saída no Financeiro.
+                </p>
+              </div>
+            </div>
+            <div className="relative w-full sm:w-44 shrink-0">
+              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-sky-700">
+                R$
+              </span>
+              <input
+                id="custo-transporte-lote"
+                type="number"
+                step="0.01"
+                min="0"
+                value={custoTransporte}
+                onChange={(e) => setCustoTransporte(e.target.value)}
+                placeholder="0,00"
+                className="w-full pl-9 pr-3 py-2.5 rounded-xl border-2 border-sky-300 bg-white focus:outline-none focus:border-sky-500 text-sm font-extrabold text-sky-950"
+              />
+            </div>
+          </div>
+
           {/* Resumo do Lote do Dia */}
           <div className="rounded-2xl border border-[#eae0d5] overflow-hidden">
             <div
@@ -2205,7 +2349,7 @@ export default function ProducaoPage() {
                     ) : (
                       <TrendingDown className="w-4 h-4" />
                     )}
-                    Lucro Real Total do Dia
+                    Lucro Líquido Real do Dia
                   </p>
                   <p
                     className={`text-3xl sm:text-4xl font-extrabold mt-1 ${
@@ -2214,6 +2358,27 @@ export default function ProducaoPage() {
                   >
                     {formatCurrency(daySummary.lucroRealTotalDia)}
                   </p>
+                  {daySummary.custoTransporteDia > 0 && (
+                    <p className="text-xs font-bold text-[#54413b] mt-2 bg-white/80 px-3 py-1.5 rounded-lg border border-black/10">
+                      Lucro Bruto do Lote:{' '}
+                      <strong>
+                        {formatCurrency(daySummary.lucroBrutoTotalDia)}
+                      </strong>{' '}
+                      − Transporte:{' '}
+                      <strong className="text-sky-700">
+                        {formatCurrency(daySummary.custoTransporteDia)}
+                      </strong>{' '}
+                      ={' '}
+                      <strong
+                        className={
+                          lucroDiaPositivo ? 'text-emerald-700' : 'text-red-700'
+                        }
+                      >
+                        Lucro Líquido Real:{' '}
+                        {formatCurrency(daySummary.lucroRealTotalDia)}
+                      </strong>
+                    </p>
+                  )}
                 </div>
 
                 <div className="text-right">

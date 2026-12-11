@@ -140,6 +140,8 @@ export interface Producao {
   custo_unitario_real: number;
   faturamento: number;
   lucro: number;
+  custo_transporte?: number;
+  lucro_liquido?: number;
   status: StatusProducao;
   usou_estoque_previo?: boolean;
   economia_sobras?: number;
@@ -214,6 +216,8 @@ export interface Venda {
   total_unidades: number;
   valor_total: number;
   lucro_estimado: number;
+  custo_transporte?: number;
+  lucro_liquido?: number;
   forma_pagamento: FormaPagamentoVenda;
   cliente: string | null;
   observacoes: string | null;
@@ -332,6 +336,7 @@ export interface ConfiguracaoGlobal {
   valor_botijao_gas: number;
   custo_gas_por_lote: number;
   custo_gas_por_minuto?: number;
+  custo_transporte_fixo_mensal?: number;
   salario_desejado: number;
   dias_trabalhados: number;
   horas_trabalhadas_dia: number;

@@ -17,6 +17,7 @@ import {
   Sparkles,
   Send,
   Tag,
+  Car,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type {
@@ -58,6 +59,7 @@ interface ShopSaleFormState {
   receita_id: string;
   quantidade_vendida: string;
   valor_unitario_venda: string;
+  custo_transporte: string;
   forma_pagamento: FormaPagamentoVenda;
   observacoes: string;
   lancar_financeiro: boolean;
@@ -69,6 +71,7 @@ const emptyForm: ShopSaleFormState = {
   receita_id: '',
   quantidade_vendida: '1',
   valor_unitario_venda: '',
+  custo_transporte: '',
   forma_pagamento: 'Pix',
   observacoes: '',
   lancar_financeiro: true,
@@ -163,6 +166,7 @@ export default function VendasPage() {
               quantidade_vendida: '1',
               valor_unitario_venda:
                 defaultPrice > 0 ? defaultPrice.toFixed(2) : '',
+              custo_transporte: '',
               forma_pagamento: 'Pix',
               observacoes: '',
               lancar_financeiro: true,
@@ -240,6 +244,7 @@ export default function VendasPage() {
 
   const qtdNum = parseNum(form.quantidade_vendida);
   const valorUnitarioNum = parseNum(form.valor_unitario_venda);
+  const custoTransporteNum = Math.max(0, parseNum(form.custo_transporte));
 
   const saleValidation = useMemo(() => {
     if (!selectedShopFlavor || form.quantidade_vendida === '') {
@@ -260,8 +265,15 @@ export default function VendasPage() {
         valorUnitarioVenda: valorUnitarioNum,
         custoUnitarioLote,
         estoqueAtualComercio: estoqueDisponivelLocal,
+        custoTransporte: custoTransporteNum,
       }),
-    [qtdNum, valorUnitarioNum, custoUnitarioLote, estoqueDisponivelLocal]
+    [
+      qtdNum,
+      valorUnitarioNum,
+      custoUnitarioLote,
+      estoqueDisponivelLocal,
+      custoTransporteNum,
+    ]
   );
 
   const precoDiffFromStandard =
@@ -355,6 +367,7 @@ export default function VendasPage() {
         subtotal: saleMetrics.valorTotal,
         desconto: 0,
         custo_total: saleMetrics.custoTotal,
+        custo_transporte: saleMetrics.custoTransporte,
         total_unidades: Math.round(qtdNum * 100) / 100,
         forma_pagamento: form.forma_pagamento,
         cliente: selectedLocal.nome,
@@ -385,20 +398,48 @@ export default function VendasPage() {
         if (finErr) throw finErr;
       }
 
+      // Registra automaticamente a saída de transporte variável na aba Financeiro
+      if (inserted && saleMetrics.custoTransporte > 0) {
+        const { error: transpFinErr } = await supabase.from('financeiro').insert({
+          data_lancamento: dataVenda,
+          tipo: 'despesa',
+          categoria: 'Transporte / Logística',
+          descricao: `Transporte / Entrega — Venda ${selectedLocal.nome} (${selectedShopFlavor.nome_receita})`,
+          valor: saleMetrics.custoTransporte,
+          status: 'pago',
+          forma_pagamento: form.forma_pagamento,
+          venda_id: inserted.id,
+          observacoes:
+            form.observacoes.trim() ||
+            'Custo variável de entrega/transporte lançado na venda',
+        });
+        if (transpFinErr) throw transpFinErr;
+      }
+
+      const transpNotice =
+        saleMetrics.custoTransporte > 0
+          ? ` Transporte (${formatCurrency(
+              saleMetrics.custoTransporte
+            )}) abatido do lucro e lançado como despesa no Financeiro.`
+          : '';
+
       setFeedback({
         type: 'success',
         message: `Venda registrada em "${selectedLocal.nome}"! ${formatNumber(
           qtdNum
         )} un de ${selectedShopFlavor.nome_receita} por ${formatCurrency(
           saleMetrics.valorTotal
-        )} — Lucro real: ${formatCurrency(saleMetrics.lucroReal)} (${formatPercent(
+        )} — Lucro líquido real: ${formatCurrency(
+          saleMetrics.lucroReal
+        )} (${formatPercent(
           saleMetrics.margemRealPct
-        )}). Estoque do comércio atualizado!`,
+        )}).${transpNotice} Estoque do comércio atualizado!`,
       });
 
       setForm((prev) => ({
         ...prev,
         quantidade_vendida: '1',
+        custo_transporte: '',
         observacoes: '',
       }));
       setRefreshKey((k) => k + 1);
@@ -487,7 +528,11 @@ export default function VendasPage() {
         unidades: acc.unidades + Number(v.quantidade_vendida ?? v.total_unidades ?? 0),
         faturamento: acc.faturamento + Number(v.valor_total ?? 0),
         custo: acc.custo + Number(v.custo_total ?? 0),
-        lucro: acc.lucro + Number(v.lucro_estimado ?? 0),
+        lucro:
+          acc.lucro +
+          (v.lucro_liquido !== undefined && v.lucro_liquido !== null
+            ? Number(v.lucro_liquido)
+            : Number(v.lucro_estimado ?? 0) - Number(v.custo_transporte ?? 0)),
       }),
       { unidades: 0, faturamento: 0, custo: 0, lucro: 0 }
     );
@@ -785,6 +830,41 @@ export default function VendasPage() {
                   </div>
                 </div>
 
+                {/* 4.5 Custo de Entrega/Transporte Variável (Opcional) */}
+                <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3.5 space-y-2">
+                  <label
+                    htmlFor="custo-transporte-venda"
+                    className="flex items-center gap-1.5 text-xs font-extrabold text-sky-950"
+                  >
+                    <Car className="w-4 h-4 text-sky-600" />
+                    Custo de Entrega/Transporte (R$) — Opcional
+                  </label>
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                    <div className="relative sm:w-44 shrink-0">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-sky-700">
+                        R$
+                      </span>
+                      <input
+                        id="custo-transporte-venda"
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={form.custo_transporte}
+                        onChange={(e) =>
+                          setForm({ ...form, custo_transporte: e.target.value })
+                        }
+                        placeholder="0,00"
+                        className="w-full pl-9 pr-3 py-2 rounded-xl border-2 border-sky-300 bg-white focus:outline-none focus:border-sky-500 text-sm font-extrabold text-sky-950"
+                      />
+                    </div>
+                    <p className="text-[11px] text-sky-900/80">
+                      Uber, combustível, Zona Azul ou estacionamento. Abate do{' '}
+                      <strong>Lucro Líquido Real</strong> e lança despesa
+                      automaticamente no Financeiro.
+                    </p>
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-xs font-bold text-[#2b1b17] mb-1.5">
                     Observações (opcional)
@@ -877,6 +957,25 @@ export default function VendasPage() {
                       >
                         {formatCurrency(saleMetrics.lucroReal)}
                       </p>
+                      {saleMetrics.custoTransporte > 0 && (
+                        <p className="text-xs font-bold text-[#54413b] mt-2 bg-white/80 px-2.5 py-1.5 rounded-lg border border-black/10">
+                          Lucro Bruto:{' '}
+                          <strong>{formatCurrency(saleMetrics.lucroBruto)}</strong>{' '}
+                          − Transporte:{' '}
+                          <strong className="text-sky-700">
+                            {formatCurrency(saleMetrics.custoTransporte)}
+                          </strong>{' '}
+                          ={' '}
+                          <strong
+                            className={
+                              lucroPositivo ? 'text-emerald-700' : 'text-red-700'
+                            }
+                          >
+                            Lucro Líquido Real:{' '}
+                            {formatCurrency(saleMetrics.lucroReal)}
+                          </strong>
+                        </p>
+                      )}
                     </div>
 
                     <div className="text-right">
@@ -948,6 +1047,18 @@ export default function VendasPage() {
                       −{formatCurrency(saleMetrics.custoTotal)}
                     </span>
                   </div>
+
+                  {saleMetrics.custoTransporte > 0 && (
+                    <div className="flex items-center justify-between py-2 border-b border-[#f4ece3]">
+                      <span className="text-sky-900 font-semibold flex items-center gap-1.5">
+                        <Car className="w-3.5 h-3.5 text-sky-600" />
+                        (-) Custo de Entrega/Transporte
+                      </span>
+                      <span className="font-extrabold text-sky-700">
+                        −{formatCurrency(saleMetrics.custoTransporte)}
+                      </span>
+                    </div>
+                  )}
 
                   <div className="flex items-center justify-between py-2">
                     <span className="text-[#54413b] font-medium">
@@ -1123,10 +1234,14 @@ export default function VendasPage() {
                       const qtd = Number(
                         v.quantidade_vendida ?? v.total_unidades ?? 0
                       );
+                      const transpVenda = Number(v.custo_transporte ?? 0);
+                      const lucroLiquidoVenda =
+                        v.lucro_liquido !== undefined && v.lucro_liquido !== null
+                          ? Number(v.lucro_liquido)
+                          : Number(v.lucro_estimado ?? 0) - transpVenda;
                       const margem =
                         Number(v.valor_total) > 0
-                          ? (Number(v.lucro_estimado) / Number(v.valor_total)) *
-                            100
+                          ? (lucroLiquidoVenda / Number(v.valor_total)) * 100
                           : 0;
 
                       return (
@@ -1167,16 +1282,21 @@ export default function VendasPage() {
                           <td className="py-4 px-4 whitespace-nowrap">
                             <p
                               className={`font-extrabold ${
-                                Number(v.lucro_estimado) >= 0
+                                lucroLiquidoVenda >= 0
                                   ? 'text-emerald-600'
                                   : 'text-red-600'
                               }`}
                             >
-                              {formatCurrency(v.lucro_estimado)}
+                              {formatCurrency(lucroLiquidoVenda)}
                             </p>
                             <p className="text-[11px] text-[#8c766d]">
                               {formatPercent(margem)} margem
                             </p>
+                            {transpVenda > 0 && (
+                              <p className="text-[10px] font-bold text-sky-700 mt-0.5">
+                                Transp.: −{formatCurrency(transpVenda)}
+                              </p>
+                            )}
                           </td>
                           <td className="py-4 px-5 text-right whitespace-nowrap">
                             <button

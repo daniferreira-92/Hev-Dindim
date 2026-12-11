@@ -16,6 +16,7 @@ import {
   Target,
   Briefcase,
   Save,
+  Car,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type { ConfiguracaoGlobal, CustoFixo } from '@/types/database';
@@ -34,6 +35,7 @@ import {
 
 const CATEGORIAS_CUSTO = [
   'Operacional',
+  'Transporte / Logística',
   'Água',
   'Energia Elétrica',
   'Insumos de Apoio',
@@ -166,6 +168,9 @@ export default function CustosFixosPage() {
   const totals = useMemo(() => {
     const ativos = custos.filter((c) => c.ativo);
     const mensal = ativos.reduce((acc, c) => acc + Number(c.valor_mensal), 0);
+    const transporteMensal = ativos
+      .filter((c) => c.categoria === 'Transporte / Logística')
+      .reduce((acc, c) => acc + Number(c.valor_mensal), 0);
     const metaNum = Math.max(
       0,
       parseInt(metaMensal.replace(',', '.'), 10) || 0
@@ -180,6 +185,7 @@ export default function CustosFixosPage() {
     return {
       ativosCount: ativos.length,
       mensal,
+      transporteMensal,
       diario: mensal / 30,
       metaNum,
       salarioNum,
@@ -187,6 +193,29 @@ export default function CustosFixosPage() {
       proLaboreUnidade,
     };
   }, [custos, metaMensal, salarioMensal]);
+
+  async function syncTransporteFixoToGlobal() {
+    try {
+      const supabase = createClient();
+      const { data } = await supabase
+        .from('custos_fixos')
+        .select('valor_mensal')
+        .eq('ativo', true)
+        .eq('categoria', 'Transporte / Logística');
+      const totalTransp = (data ?? []).reduce(
+        (sum, row) => sum + Number(row.valor_mensal ?? 0),
+        0
+      );
+      await supabase
+        .from('configuracoes_globais')
+        .update({
+          custo_transporte_fixo_mensal: Math.round(totalTransp * 100) / 100,
+        })
+        .eq('id', 1);
+    } catch {
+      // Silencioso caso a coluna da migração 016 ainda não exista no banco
+    }
+  }
 
   async function handleSaveGlobalParams(event: React.FormEvent) {
     event.preventDefault();
@@ -246,9 +275,14 @@ export default function CustosFixosPage() {
     }
   }
 
-  function openNewModal() {
+  function openNewModal(defaultCategory = 'Operacional') {
     setEditing(null);
-    setForm(initialForm);
+    setForm({
+      ...initialForm,
+      categoria: defaultCategory,
+      nome:
+        defaultCategory === 'Transporte / Logística' ? 'Gasolina Mensal' : '',
+    });
     setModalOpen(true);
   }
 
@@ -319,6 +353,7 @@ export default function CustosFixosPage() {
         });
       }
 
+      await syncTransporteFixoToGlobal();
       setModalOpen(false);
       setRefreshKey((k) => k + 1);
     } catch (err) {
@@ -340,6 +375,7 @@ export default function CustosFixosPage() {
         .update({ ativo: !item.ativo })
         .eq('id', item.id);
       if (error) throw error;
+      await syncTransporteFixoToGlobal();
       setRefreshKey((k) => k + 1);
     } catch (err) {
       setFeedback({
@@ -366,7 +402,10 @@ export default function CustosFixosPage() {
       const { error } = await supabase.from('financeiro').insert({
         data_lancamento: getTodayISO(),
         tipo: 'despesa',
-        categoria: 'Custo Fixo',
+        categoria:
+          item.categoria === 'Transporte / Logística'
+            ? 'Transporte / Logística'
+            : 'Custo Fixo',
         descricao: `${item.nome} (${item.categoria})`,
         valor: Number(item.valor_mensal),
         status: 'pago',
@@ -412,7 +451,8 @@ export default function CustosFixosPage() {
         const isBaseMatch =
           baseNames.has(lower) ||
           lower === 'luz' ||
-          lower.includes('insumos de apoio');
+          lower.includes('insumos de apoio') ||
+          existing.categoria === 'Transporte / Logística';
         if (!isBaseMatch && existing.ativo) {
           await supabase
             .from('custos_fixos')
@@ -485,6 +525,7 @@ export default function CustosFixosPage() {
         type: 'success',
         message: `Custo fixo "${item.nome}" excluído.`,
       });
+      await syncTransporteFixoToGlobal();
       setRefreshKey((k) => k + 1);
     } catch (err) {
       setFeedback({
@@ -523,7 +564,15 @@ export default function CustosFixosPage() {
           </button>
           <button
             type="button"
-            onClick={openNewModal}
+            onClick={() => openNewModal('Transporte / Logística')}
+            className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-xs font-bold transition-all cursor-pointer"
+          >
+            <Car className="w-4 h-4 text-sky-600" />
+            <span>+ Transporte Fixo</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openNewModal()}
             className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-bold shadow-md transition-all cursor-pointer"
           >
             <Plus className="w-4 h-4" />
@@ -666,6 +715,12 @@ export default function CustosFixosPage() {
             <p className="text-2xl font-extrabold text-[#2b1b17] mt-0.5">
               {formatCurrency(totals.mensal)}
             </p>
+            {totals.transporteMensal > 0 && (
+              <p className="text-[11px] font-bold text-sky-700 mt-0.5">
+                Inclui {formatCurrency(totals.transporteMensal)} em Transporte /
+                Logística
+              </p>
+            )}
           </div>
         </div>
 
@@ -707,7 +762,7 @@ export default function CustosFixosPage() {
           title="Nenhum custo fixo cadastrado"
           description="Cadastre suas contas mensais (como gás, energia do freezer, MEI, internet) para acompanhar seus gastos fixos."
           actionLabel="Cadastrar Primeiro Custo Fixo"
-          onAction={openNewModal}
+          onAction={() => openNewModal()}
         />
       ) : (
         <div className="bg-white rounded-2xl border border-[#eae0d5] shadow-xs overflow-hidden">

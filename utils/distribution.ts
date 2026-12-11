@@ -92,34 +92,42 @@ export function validateSaleFromShop(
 export interface ShopSaleMetrics {
   valorTotal: number;
   custoTotal: number;
+  custoTransporte: number;
+  lucroBruto: number;
   lucroReal: number;
   margemRealPct: number;
   estoqueAposVenda: number;
 }
 
 /**
- * Calcula Valor Total, Custo Total do Lote, Lucro Real e Margem de uma venda no comércio.
+ * Calcula Valor Total, Custo Total do Lote, Lucro Bruto, Transporte e Lucro Líquido Real de uma venda.
+ * O custo de transporte NÃO altera o custo unitário do dindin — é abatido apenas do lucro líquido.
  */
 export function calculateShopSaleMetrics(input: {
   quantidadeVendida: number;
   valorUnitarioVenda: number;
   custoUnitarioLote: number;
   estoqueAtualComercio: number;
+  custoTransporte?: number;
 }): ShopSaleMetrics {
   const qtd = Math.max(0, Number(input.quantidadeVendida) || 0);
   const valorUn = Math.max(0, Number(input.valorUnitarioVenda) || 0);
   const custoUn = Math.max(0, Number(input.custoUnitarioLote) || 0);
   const estoqueAtual = Number(input.estoqueAtualComercio) || 0;
+  const custoTransporte = Math.max(0, Number(input.custoTransporte ?? 0) || 0);
 
   const valorTotal = Math.round(qtd * valorUn * 100) / 100;
   const custoTotal = Math.round(qtd * custoUn * 100) / 100;
-  const lucroReal = Math.round((valorTotal - custoTotal) * 100) / 100;
+  const lucroBruto = Math.round((valorTotal - custoTotal) * 100) / 100;
+  const lucroReal = Math.round((lucroBruto - custoTransporte) * 100) / 100;
   const margemRealPct = valorTotal > 0 ? (lucroReal / valorTotal) * 100 : 0;
   const estoqueAposVenda = Math.round((estoqueAtual - qtd) * 100) / 100;
 
   return {
     valorTotal,
     custoTotal,
+    custoTransporte,
+    lucroBruto,
     lucroReal,
     margemRealPct,
     estoqueAposVenda,
